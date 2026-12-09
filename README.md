@@ -1,0 +1,65 @@
+# DesignCarp
+
+Presupuestos para carpintería. App local para Windows (Python, Flask y SQLite), un solo usuario.
+
+## Cómo iniciarla
+
+Doble clic en `iniciar.bat`. La primera vez crea el entorno e instala Flask (necesita internet).
+Se abre en http://127.0.0.1:5001
+
+## Primeros pasos
+
+1. Configuración: costo por hora, gastos fijos, margen y datos del local.
+2. Materiales y Clientes.
+3. Presupuestos: crear, agregar renglones y abrir "Vista del cliente" para imprimir o guardar PDF.
+
+## Planos
+
+En "Planos" se sube un PDF, se elige presupuesto y receta, y se tocan las cotas (en metros) para completar
+las medidas en mm. **Materiales > Cargar precios de ejemplo** (`precios_ejemplo.py`): precios orientativos de internet o estimados.
+
+Se pueden subir y analizar varios archivos a la vez (PDF, JPG o PNG; las imágenes no traen cotas).
+
+En cada presupuesto: **Plano de cortes** (`cortes.py`, cortes guillotina con corte de sierra, margen y veta;
+es una heurística, no la solución óptima) y **Exportar a Excel** (resumen interno, renglones, despiece y cortes).
+El tipo de mueble se sugiere por el TEXTO del plano (`detector.py`): "Leído del plano" cuando está escrito y
+"Suposición" cuando sale del ambiente. No reconoce dibujos ni verifica que las cotas sean correctas.
+Los PDF quedan en `planos/` (no entran en la copia diaria de la base).
+
+## Desarme desde el dibujo
+
+En un plano abierto, **Desarmar en piezas** lee las líneas del PDF (`geometria.py`) y arma piezas, herrajes y
+componentes con reglas explícitas (`desarme.py`). Solo funciona con PDF vectoriales que tengan una
+"VISTA INTERIOR" rotulada y cuerpos dibujados con doble línea (probado con el plano de roperos).
+La profundidad total incluye puerta, 2 mm de junta y fondo aplicado. Donde hay cajones o bandejas
+detrás de puertas usa bisagras de gran apertura. Por defecto no lleva suplementos: exige bisagra de cero protrusión.
+Flete e instalación se cargan como precio fijo, que se suma al final sin ganancia ni IVA agregados.
+En cocina, baños y planta no lo intenta: usá recetas. Revisar siempre las medidas antes de cortar.
+
+## Recetas
+
+Medidas en mm. Variables: A ancho, H alto, P profundidad, E espesor de caja, Z zócalo,
+L luz entre frentes, NP puertas, NE estantes, NC cajones.
+E es un valor de la receta: si cambiás el material por otro espesor, cambiá también E.
+El botón "Cargar biblioteca" agrega muebles frecuentes (`biblioteca.py`) con materiales sin precio
+y horas en cero. Los descuentos son valores iniciales: revisarlos en el taller. BIS(alto) calcula bisagras.
+Las placas se cobran por superficie usada más el desperdicio configurado (no por placa entera).
+
+## Incluido
+
+Recetas de muebles con fórmulas y despiece, mano de obra por hora, ganancia e IVA por presupuesto,
+clientes, materiales con fecha de precio, presupuestos con estados, cálculo de costo y precio,
+vista para imprimir y copia diaria de la base en `copias/`.
+
+## Pendiente
+
+Desarme de vistas sin interior (cocinas, baños), optimización de corte, vista 3D, duplicar y versionar presupuestos, editar o borrar clientes,
+copia de seguridad fuera del disco, ejecutable `.exe`.
+
+La vista del cliente no es una factura. Confirmar con un contador los datos legales y el IVA.
+
+## Prueba
+
+`python test_calculo.py`
+
+Ejemplo: `cargar_ejemplo_rodriguez.bat` carga el presupuesto de los dos roperos del plano (horas supuestas).
