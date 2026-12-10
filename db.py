@@ -14,6 +14,9 @@ CONFIG_INICIAL = {
     "local": "", "domicilio": "", "telefono": "", "cuit": "",
     "insumos": "500", "valor_hora": "0", "gastos_mes": "0", "horas_mes": "160",
     "margen": "3000", "modo": "venta", "impuestos": "0", "iva": "0", "desperdicio": "1500", "validez": "7", "garantia": "",
+    # MuebleIA: puntaje mínimo y pesos de generar_candidatos() (ver incremental.py), ajustables sin tocar código
+    "incremental_puntaje_minimo": "40", "incremental_peso_fingerprint": "50", "incremental_peso_ambiente": "15",
+    "incremental_peso_tipo": "15", "incremental_peso_dimension_cerca": "7", "incremental_peso_dimension_lejos": "10",
 }
 
 
@@ -62,6 +65,7 @@ COLUMNAS = {
     "presupuestos": {"iva": "INTEGER NOT NULL DEFAULT 0", "modo": "TEXT NOT NULL DEFAULT 'venta'",
                      "desperdicio": "INTEGER NOT NULL DEFAULT 1500"},
     "items": {"mueble_id": "INTEGER REFERENCES muebles ON DELETE CASCADE"},
+    "muebles": {"instancia_id": "INTEGER REFERENCES muebles_instancias"},
 }
 
 

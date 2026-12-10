@@ -14,6 +14,7 @@ import muebles
 import precios_ejemplo
 import planos
 import desarme
+import incremental
 from db import BASE, Error, actualizar, config, db, fila, filas, iniciar, insertar, numero, texto
 
 app = Flask(__name__, static_folder=str(BASE / "web"), static_url_path="")
@@ -295,6 +296,7 @@ def excel(pid):
 app.register_blueprint(muebles.rutas)
 app.register_blueprint(planos.rutas)
 app.register_blueprint(desarme.rutas)
+app.register_blueprint(incremental.rutas)
 app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024
 
 

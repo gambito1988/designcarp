@@ -1,5 +1,5 @@
 "use strict";
-const SECCIONES = ["Inicio", "Planos", "Presupuestos", "Clientes", "Materiales", "Recetas", "Configuración"];
+const SECCIONES = ["Inicio", "Planos", "Proyectos", "Presupuestos", "Clientes", "Materiales", "Recetas", "Configuración"];
 let datos, seccion = "Inicio", abierto = null, hoja = false;
 let cortes = null, ajusteCorte = { kerf: "4", margen: "10" };
 let analisis = null, visor = null, trabajo = { presupuesto: "", receta: "", valores: {}, activo: "ancho", sumar: false, zoom: 100 };
@@ -260,6 +260,9 @@ const VISTAS = {
       tabla(["Receta", "Medidas (mm)", "Líneas", ""], datos.recetas.map((x) =>
         `<tr><td>${esc(x.nombre)}</td><td>${x.ancho} × ${x.alto} × ${x.prof}</td><td>${x.lineas.length}</td><td>${boton("receta", x.id, "Abrir")} ${boton("duplicar", x.id, "Duplicar")}</td></tr>`), "Sin recetas.");
   },
+  Proyectos() {
+    return vistaProyectos();
+  },
   "Configuración"() {
     const c = datos.config;
     return formulario("config", campo("local", "Nombre del local", c.local, "") + campo("domicilio", "Domicilio", c.domicilio, "") +
@@ -461,6 +464,7 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (e.target.id === "formcorte") { ajusteCorte = Object.fromEntries(new FormData(e.target)); return verCortes(); }
   const ruta = e.target.dataset.ruta;
+  if (!ruta) return;  // formularios de otro archivo (p. ej. proyectos.js) manejan su propio envío
   const envio = Object.fromEntries(new FormData(e.target));
   const desdePlano = Boolean(visor);
   accion(async () => {

@@ -1,0 +1,502 @@
+"""MuebleIA: proyectos, documentos y reconocimiento incremental (Fases 1-6).
+
+No reemplaza nada de recetas.py/muebles.py/planos.py/desarme.py/geometria.py: los consume
+sin tocarlos. Cada plano subido se guarda igual que antes (tabla 'planos', carpeta
+'planos'); lo nuevo es agruparlo en un proyecto, detectar si ya se había subido (hash del
+archivo), reprocesar solo lo que cambió (hash por página), proponer coincidencias entre
+muebles del mismo proyecto para que una persona las revise — nunca se fusionan solas — y,
+una vez confirmada una instancia, generar su despiece en borrador reutilizando
+geometria.leer + desarme.desarmar tal cual existen, sin reescribirlos.
+"""
+import hashlib
+import json
+import uuid
+from datetime import date, datetime
+
+import pypdfium2 as pdfium
+from flask import Blueprint, jsonify, request
+
+import desarme
+import geometria
+import normalizador
+from db import Error, actualizar, config, db, fila, filas, insertar, numero, texto
+from detector import analizar
+from planos import CANDADO, CARPETA, cotas, pagina_de, texto_de
+
+rutas = Blueprint("incremental", __name__, url_prefix="/api/incremental")
+VERSION_MOTOR = "1.0.0"
+# Perfil constructivo por defecto cuando el proyecto no tiene uno propio (ver perfil_de()).
+# espesor/luz/retiro en mm; fondo en décimas de mm (el mismo /10 que ya usa desarme.ver()).
+PERFIL_DEFAULT = {"espesor": 18, "luz": 3, "retiro": 0, "fondo": 30}
+
+
+def cuerpo():
+    return request.get_json(silent=True) or {}
+
+
+def _pesos():
+    """Puntaje mínimo y pesos de generar_candidatos(), configurables sin tocar código
+    (tabla 'config', mismo mecanismo que el resto de los ajustes de la app)."""
+    c = config()
+    return {k: int(c.get(k, v)) for k, v in {
+        "incremental_puntaje_minimo": 40, "incremental_peso_fingerprint": 50, "incremental_peso_ambiente": 15,
+        "incremental_peso_tipo": 15, "incremental_peso_dimension_cerca": 7, "incremental_peso_dimension_lejos": 10,
+    }.items()}
+
+
+def registrar_proyecto(nombre, cliente_id=None):
+    pid = insertar("proyectos", nombre=texto(nombre, "nombre"), cliente_id=cliente_id, estado="activo",
+                   creado=date.today().isoformat())
+    db().commit()
+    return {"id": pid}
+
+
+def registrar_documento(proyecto_id, contenido, nombre_original, reemplaza_documento_id=None):
+    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)  # valida que exista
+    hash_sha256 = hashlib.sha256(contenido).hexdigest()
+    existente = filas("SELECT id FROM documentos WHERE proyecto_id=? AND hash_sha256=?", proyecto_id, hash_sha256)
+    if existente:
+        return {"id": existente[0]["id"], "duplicado": True}
+    if not contenido.startswith(b"%PDF"):
+        raise Error("Tiene que ser un PDF.")
+    with CANDADO:
+        try:
+            doc = pdfium.PdfDocument(contenido)
+            paginas_total = len(doc)
+            doc.close()
+        except pdfium.PdfiumError:
+            raise Error("El PDF está dañado o tiene contraseña.")
+    CARPETA.mkdir(exist_ok=True)
+    archivo = f"{uuid.uuid4().hex}.pdf"
+    (CARPETA / archivo).write_bytes(contenido)
+    plano_id = insertar("planos", nombre=str(nombre_original)[:150], archivo=archivo, paginas=paginas_total,
+                        subido=date.today().isoformat())
+    anterior, version, cadena_id = None, 1, 0
+    if reemplaza_documento_id:
+        anterior = fila("SELECT * FROM documentos WHERE id=? AND proyecto_id=?", reemplaza_documento_id, proyecto_id)
+        version, cadena_id = anterior["version_documento"] + 1, anterior["cadena_id"]
+    did = insertar("documentos", proyecto_id=proyecto_id, plano_id_legacy=plano_id,
+                   nombre_original=str(nombre_original)[:150], hash_sha256=hash_sha256, tamano_bytes=len(contenido),
+                   version_documento=version, cadena_id=cadena_id, reemplaza_documento_id=reemplaza_documento_id,
+                   estado="activo", subido=date.today().isoformat())
+    if not cadena_id:  # primer documento de una cadena: la cadena es él mismo
+        actualizar("documentos", did, cadena_id=did)
+    if anterior:
+        actualizar("documentos", anterior["id"], estado="superado")
+    db().commit()
+    return {"id": did, "duplicado": False, "plano_id": plano_id}
+
+
+def extraer_paginas(documento_id):
+    """Crea una fila en 'paginas' por cada página del PDF que todavía no tenga una (idempotente)."""
+    d = fila("SELECT * FROM documentos WHERE id=?", documento_id)
+    plano = fila("SELECT * FROM planos WHERE id=?", d["plano_id_legacy"])
+    existentes = {p["numero"] for p in filas("SELECT numero FROM paginas WHERE documento_id=?", documento_id)}
+    for n in range(1, plano["paginas"] + 1):
+        if n in existentes:
+            continue
+        texto_pagina, cotas_pagina = pagina_de(plano["id"], n, lambda p: (texto_de(p), cotas(p)))
+        hash_contenido = hashlib.sha256((texto_pagina + "|" + repr(cotas_pagina)).encode()).hexdigest()
+        insertar("paginas", documento_id=documento_id, numero=n, hash_contenido=hash_contenido,
+                 texto_extraido=texto_pagina, estado_procesamiento="pendiente", procesado=None)
+    db().commit()
+    return filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id)
+
+
+def clasificar_paginas(documento_id):
+    """numero -> nueva|igual|modificada|eliminada, comparando con el documento que reemplaza (si hay)."""
+    d = fila("SELECT * FROM documentos WHERE id=?", documento_id)
+    actuales = {p["numero"]: p for p in filas("SELECT * FROM paginas WHERE documento_id=?", documento_id)}
+    anterior_id = d["reemplaza_documento_id"]
+    anteriores = ({p["numero"]: p for p in filas("SELECT * FROM paginas WHERE documento_id=?", anterior_id)}
+                  if anterior_id else {})
+    clasificacion = {}
+    for n, p in actuales.items():
+        if n not in anteriores:
+            clasificacion[n] = "nueva"
+        elif p["hash_contenido"] == anteriores[n]["hash_contenido"]:
+            clasificacion[n] = "igual"
+        else:
+            clasificacion[n] = "modificada"
+    for n in anteriores:
+        if n not in actuales:
+            clasificacion[n] = "eliminada"
+    return clasificacion
+
+
+def _bucket(mm):
+    return "sin-medida" if not mm else str(50 * round(mm / 50))
+
+
+def fingerprint_de(tipo, ambiente, ancho=None, alto=None, prof=None, proyecto_id=None):
+    """Determinista, sin IA: mismo proyecto + tipo + ambiente + medidas redondeadas a 50 mm."""
+    partes = "|".join([str(proyecto_id or ""), (tipo or "").strip().lower(), (ambiente or "").strip().lower(),
+                       _bucket(ancho), _bucket(alto), _bucket(prof)])
+    return hashlib.sha256(partes.encode()).hexdigest()
+
+
+def _instancia_de(proyecto_id, tipo, ambiente, ancho=None, alto=None, prof=None, nombre=""):
+    """Crea siempre una instancia nueva: nunca se fusiona sola, ni siquiera con fingerprint exacto.
+
+    Que dos instancias terminen con el mismo fingerprint es justamente lo que generar_candidatos()
+    usa para proponerlas como coincidencia — la fusión queda para una revisión humana explícita."""
+    fp = fingerprint_de(tipo, ambiente, ancho, alto, prof, proyecto_id)
+    ahora = datetime.now().isoformat()
+    return insertar("muebles_instancias", proyecto_id=proyecto_id, nombre=nombre[:150], fingerprint=fp,
+                    estado="borrador", creado=ahora, actualizado=ahora)
+
+
+def _atributos(instancia_id):
+    """Junta ambiente/tipo/medidas de las observaciones ya vinculadas a esta instancia."""
+    ambiente = tipo_mueble = None
+    dims = {}
+    for o in filas("SELECT tipo, valor_json FROM observaciones WHERE instancia_id=?", instancia_id):
+        v = json.loads(o["valor_json"])
+        if o["tipo"] == "ambiente":
+            ambiente = v
+        elif o["tipo"] == "mueble_detectado" and not tipo_mueble:
+            tipo_mueble = v.get("tipo")
+        elif o["tipo"] == "cuerpo_geometria":
+            dims.setdefault("ancho", v.get("ancho"))
+            dims.setdefault("alto", v.get("alto"))
+        elif o["tipo"] == "dimension" and v.get("nombre") == "profundidad":
+            dims.setdefault("prof", v.get("mm"))
+    return ambiente, tipo_mueble, dims
+
+
+def _puntuar(a, b, pesos):
+    """Puntaje 0-100 explicable: cada término queda en las razones, nunca se fusiona solo."""
+    amb_a, tipo_a, dim_a = _atributos(a["id"])
+    amb_b, tipo_b, dim_b = _atributos(b["id"])
+    razones, puntaje = [], 0
+    if a["fingerprint"] == b["fingerprint"]:
+        puntaje += pesos["incremental_peso_fingerprint"]
+        razones.append("mismo fingerprint")
+    if amb_a and amb_a == amb_b:
+        puntaje += pesos["incremental_peso_ambiente"]
+        razones.append(f"mismo ambiente ({amb_a})")
+    if tipo_a and tipo_a == tipo_b:
+        puntaje += pesos["incremental_peso_tipo"]
+        razones.append(f"mismo tipo ({tipo_a})")
+    for campo in ("ancho", "alto", "prof"):
+        da, dbb = dim_a.get(campo), dim_b.get(campo)
+        if da and dbb:
+            delta = abs(da - dbb)
+            if delta <= 20:
+                puntaje += pesos["incremental_peso_dimension_cerca"]
+                razones.append(f"{campo} similar (±{delta} mm)")
+            elif delta > 100:
+                puntaje -= pesos["incremental_peso_dimension_lejos"]
+                razones.append(f"{campo} muy distinto ({delta} mm de diferencia)")
+    return max(puntaje, 0), razones
+
+
+def generar_candidatos(instancia_id):
+    """Propone coincidencias dentro del mismo proyecto; queda pendiente de revisión humana.
+
+    El puntaje mínimo y los pesos de cada criterio salen de _pesos() (tabla 'config'): se
+    pueden ajustar sin tocar código, y cada corrida usa los valores vigentes en ese momento."""
+    pesos = _pesos()
+    nueva = fila("SELECT * FROM muebles_instancias WHERE id=?", instancia_id)
+    creadas = []
+    for otra in filas("""SELECT * FROM muebles_instancias WHERE proyecto_id=? AND id<>?
+                         AND estado NOT IN ('fusionada', 'descartada')""", nueva["proyecto_id"], instancia_id):
+        ya = filas("""SELECT id FROM posibles_coincidencias WHERE
+                      (instancia_nueva_id=? AND instancia_existente_id=?) OR
+                      (instancia_nueva_id=? AND instancia_existente_id=?)""",
+                   instancia_id, otra["id"], otra["id"], instancia_id)
+        if ya:
+            continue
+        puntaje, razones = _puntuar(nueva, otra, pesos)
+        if puntaje >= pesos["incremental_puntaje_minimo"]:
+            creadas.append(insertar("posibles_coincidencias", instancia_nueva_id=instancia_id,
+                                    instancia_existente_id=otra["id"], puntaje=puntaje,
+                                    razones_json=json.dumps(razones), estado_revision="pendiente",
+                                    creado=datetime.now().isoformat()))
+    db().commit()
+    return creadas
+
+
+def _fusionar(nueva_id, existente_id):
+    """Fusión EXPLÍCITA por decisión humana (ver /coincidencias/<id>/resolver): nunca automática.
+
+    La instancia disuelta no se borra (se marca 'fusionada', queda trazable); sus
+    observaciones pasan a la que sobrevive, y cualquier otra coincidencia pendiente que
+    la involucraba queda resuelta automáticamente, porque ya no tiene sentido revisarla."""
+    db().execute("UPDATE observaciones SET instancia_id=? WHERE instancia_id=?", (existente_id, nueva_id))
+    ahora = datetime.now().isoformat()
+    actualizar("muebles_instancias", nueva_id, estado="fusionada", actualizado=ahora)
+    db().execute("""UPDATE posibles_coincidencias SET estado_revision='resuelta_por_fusion', revisado=?
+                    WHERE estado_revision='pendiente' AND (instancia_nueva_id=? OR instancia_existente_id=?)""",
+                 (ahora, nueva_id, nueva_id))
+
+
+def _origen_geometria(instancia_id):
+    """(plano_id, número de página) de donde salió esta instancia, si vino de geometria.leer()."""
+    obs = filas("""SELECT pagina_id FROM observaciones WHERE instancia_id=? AND tipo='cuerpo_geometria'
+                  ORDER BY id LIMIT 1""", instancia_id)
+    if not obs:
+        return None
+    pagina = fila("SELECT * FROM paginas WHERE id=?", obs[0]["pagina_id"])
+    documento = fila("SELECT * FROM documentos WHERE id=?", pagina["documento_id"])
+    return documento["plano_id_legacy"], pagina["numero"]
+
+
+def perfil_de(proyecto_id):
+    """El perfil constructivo más reciente del proyecto, o el default de desarme.py si no cargó uno."""
+    propio = filas("SELECT * FROM perfiles_constructivos WHERE proyecto_id=? ORDER BY id DESC LIMIT 1", proyecto_id)
+    p = propio[0] if propio else PERFIL_DEFAULT
+    return {"espesor": p["espesor"], "luz": p["luz"], "retiro": p["retiro"], "fondo": p["fondo"] / 10}
+
+
+def confirmar_instancia(instancia_id, opciones=None):
+    """Genera una versión de despiece en borrador para una instancia reconocida por geometría,
+    reutilizando geometria.leer()/desarme.desarmar() sin cambiarlos — no reinterpreta a mano lo
+    que ya se leyó del plano. No hay despiece automático para lo detectado solo por texto
+    (mueble_detectado): ahí no hay medidas leídas, y adivinarlas violaría el principio de no
+    inventar lo que no está en el plano.
+
+    Nunca pisa una versión anterior: cada llamada agrega una fila nueva en 'recetas_versiones'
+    (version = siguiente), así que el historial de despieces de esta instancia queda completo."""
+    origen = _origen_geometria(instancia_id)
+    if not origen:
+        raise Error("Esta instancia no viene de un cuerpo reconocido por geometría (dibujo vectorial): "
+                     "no hay medidas leídas para generar un despiece automático. Usá una receta manualmente.")
+    plano_id, numero_pagina = origen
+    instancia = fila("SELECT * FROM muebles_instancias WHERE id=?", instancia_id)
+    perfil = {**perfil_de(instancia["proyecto_id"]), **(opciones or {})}
+    plano = fila("SELECT * FROM planos WHERE id=?", plano_id)
+    marcadas = pagina_de(plano_id, numero_pagina, cotas)
+    with CANDADO:
+        lectura = geometria.leer(CARPETA / plano["archivo"], numero_pagina, marcadas)
+    resultado = desarme.desarmar(lectura, perfil["espesor"], None, perfil["luz"], perfil["retiro"], perfil["fondo"])
+    siguiente = fila("SELECT COALESCE(MAX(version), 0) AS v FROM recetas_versiones WHERE instancia_id=?",
+                     instancia_id)["v"] + 1
+    vid = insertar("recetas_versiones", instancia_id=instancia_id, version=siguiente,
+                   parametros_json=json.dumps(perfil),
+                   despiece_json=json.dumps({"piezas": resultado["piezas"], "herrajes": resultado["herrajes"],
+                                             "avisos": resultado["avisos"], "profundidad": resultado["profundidad"]}),
+                   estado="borrador", motivo="generado desde el plano (geometría)", creado=datetime.now().isoformat())
+    actualizar("muebles_instancias", instancia_id, estado="confirmada", actualizado=datetime.now().isoformat())
+    db().commit()
+    return {"id": vid, "version": siguiente}
+
+
+def _vincular_instancia(proyecto_id, observacion, ambiente, resumen):
+    """Si la observación describe un mueble, crea su instancia y busca posibles coincidencias."""
+    if observacion["tipo"] == "mueble_detectado":
+        iid = _instancia_de(proyecto_id, observacion["valor"]["tipo"], ambiente,
+                            nombre=observacion["valor"]["tipo"])
+    elif observacion["tipo"] == "cuerpo_geometria":
+        iid = _instancia_de(proyecto_id, observacion["valor"]["nombre"], ambiente,
+                            observacion["valor"].get("ancho"), observacion["valor"].get("alto"),
+                            nombre=observacion["valor"]["nombre"])
+    else:
+        return None
+    resumen["instancias_nuevas"] += 1
+    resumen["candidatos"] += len(generar_candidatos(iid))
+    return iid
+
+
+def procesar_documento(documento_id):
+    """Idempotente: una página ya procesada, o igual a su versión anterior, no vuelve a analizarse."""
+    d = fila("SELECT * FROM documentos WHERE id=?", documento_id)
+    plano = fila("SELECT * FROM planos WHERE id=?", d["plano_id_legacy"])
+    extraer_paginas(documento_id)
+    clasificacion = clasificar_paginas(documento_id)
+    proc_id = insertar("procesamientos", documento_id=documento_id, version_motor=VERSION_MOTOR,
+                       iniciado=datetime.now().isoformat(), finalizado=None, resumen_json="{}", errores_json="[]",
+                       estado="en_curso")
+    db().commit()
+    resumen = {"paginas_nuevas": 0, "paginas_modificadas": 0, "paginas_sin_cambios": 0, "observaciones": 0,
+              "instancias_nuevas": 0, "candidatos": 0}
+    errores = []
+    for p in filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id):
+        ya_procesada = p["estado_procesamiento"] == "procesada"
+        estado = clasificacion.get(p["numero"], "nueva")
+        if ya_procesada or estado == "igual":
+            resumen["paginas_sin_cambios"] += 1
+            if not ya_procesada:  # página igual a la versión anterior: se marca sin reanalizar
+                actualizar("paginas", p["id"], estado_procesamiento="procesada", procesado=datetime.now().isoformat())
+            continue
+        resumen["paginas_nuevas" if estado == "nueva" else "paginas_modificadas"] += 1
+        try:
+            resultado_det = pagina_de(plano["id"], p["numero"], lambda pg: analizar(texto_de(pg)))
+            cotas_pag = pagina_de(plano["id"], p["numero"], cotas)
+            try:
+                with CANDADO:
+                    lectura_geom = geometria.leer(CARPETA / plano["archivo"], p["numero"], cotas_pag)
+            except Exception:  # la mayoría de páginas no cumplen el mínimo que exige geometria.leer
+                lectura_geom = None
+            # Fase 4: una "vista" por página, ligada a lo que diga geometria.leer (toda la página,
+            # porque geometria.py no expone los límites de cada zona INTERIOR/EXTERIOR/PLANTA fuera
+            # de sí mismo, y no se lo modifica para no arriesgar su comportamiento ya probado).
+            vista_id = insertar("vistas", pagina_id=p["id"],
+                                tipo="interior" if lectura_geom else "desconocida",
+                                bounding_box=json.dumps([0, 0, 100, 100]),
+                                confianza=90 if lectura_geom else 30, creado=datetime.now().isoformat())
+            ambiente = resultado_det.get("ambiente") if not resultado_det.get("general") else None
+            for o in normalizador.normalizar_pagina(resultado_det, cotas_pag, lectura_geom, p["numero"]):
+                instancia_id = _vincular_instancia(d["proyecto_id"], o, ambiente, resumen)
+                oid = insertar("observaciones", pagina_id=p["id"],
+                               vista_id=vista_id if o["metodo"] == "geometria" else None,
+                               instancia_id=instancia_id,
+                               tipo=o["tipo"], valor_json=json.dumps(o["valor"]),
+                               bounding_box=json.dumps(o["bounding_box"]) if o["bounding_box"] else "",
+                               confianza=o["confianza"], origen=o["metodo"], procesamiento_id=proc_id,
+                               creado=datetime.now().isoformat())
+                insertar("evidencias", observacion_id=oid, documento_id=documento_id, pagina_id=p["id"],
+                        metodo=o["metodo"], bounding_box=json.dumps(o["bounding_box"]) if o["bounding_box"] else "",
+                        valor_original=json.dumps(o["valor"]), confianza=o["confianza"],
+                        creado=datetime.now().isoformat())
+                resumen["observaciones"] += 1
+            actualizar("paginas", p["id"], estado_procesamiento="procesada", procesado=datetime.now().isoformat())
+        except Error as e:
+            errores.append({"pagina": p["numero"], "error": str(e)})
+            actualizar("paginas", p["id"], estado_procesamiento="error", procesado=datetime.now().isoformat())
+    actualizar("procesamientos", proc_id, finalizado=datetime.now().isoformat(), resumen_json=json.dumps(resumen),
+               errores_json=json.dumps(errores), estado="con_errores" if errores else "completo")
+    db().commit()
+    return {"procesamiento_id": proc_id, "resumen": resumen, "errores": errores}
+
+
+# --- rutas HTTP: API de proyectos/documentos (CRUD), subida con historial de versiones,
+# y pantalla de revisión (coincidencias, confirmar/descartar instancias, perfil constructivo) ---
+
+@rutas.post("/proyectos")
+def crear_proyecto():
+    f = cuerpo()
+    return jsonify(registrar_proyecto(f.get("nombre"), f.get("cliente_id") or None))
+
+
+@rutas.get("/proyectos")
+def listar_proyectos():
+    proyectos = filas("SELECT * FROM proyectos ORDER BY id DESC")
+    for p in proyectos:
+        p["documentos"] = db().execute("SELECT COUNT(*) FROM documentos WHERE proyecto_id=? AND estado='activo'",
+                                       (p["id"],)).fetchone()[0]
+        p["instancias"] = db().execute("""SELECT COUNT(*) FROM muebles_instancias
+                                          WHERE proyecto_id=? AND estado NOT IN ('fusionada','descartada')""",
+                                       (p["id"],)).fetchone()[0]
+        p["pendientes"] = db().execute("""SELECT COUNT(*) FROM posibles_coincidencias
+                                          WHERE estado_revision='pendiente' AND instancia_nueva_id IN
+                                          (SELECT id FROM muebles_instancias WHERE proyecto_id=?)""",
+                                       (p["id"],)).fetchone()[0]
+    return jsonify(proyectos)
+
+
+@rutas.post("/proyectos/<int:proyecto_id>/estado")
+def cambiar_estado_proyecto(proyecto_id):
+    estado = cuerpo().get("estado")
+    if estado not in ("activo", "archivado"):
+        raise Error("Estado de proyecto no válido.")
+    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    actualizar("proyectos", proyecto_id, estado=estado)
+    db().commit()
+    return jsonify({})
+
+
+@rutas.post("/proyectos/<int:proyecto_id>/documentos")
+def subir_documento(proyecto_id):
+    import base64
+    import binascii
+    f = cuerpo()
+    try:
+        contenido = base64.b64decode(f.get("contenido", ""), validate=True)
+    except (binascii.Error, ValueError, TypeError):
+        raise Error("No se pudo leer el archivo.")
+    if len(contenido) > 20 * 1024 * 1024:
+        raise Error("El archivo supera los 20 MB.")
+    r = registrar_documento(proyecto_id, contenido, str(f.get("nombre") or "plano.pdf"),
+                            f.get("reemplaza_documento_id") or None)
+    db().commit()
+    return jsonify(r)
+
+
+@rutas.get("/proyectos/<int:proyecto_id>/documentos")
+def listar_documentos(proyecto_id):
+    """Cada documento con su historial: versiones anteriores de la misma cadena."""
+    documentos = filas("SELECT * FROM documentos WHERE proyecto_id=? ORDER BY id DESC", proyecto_id)
+    for d in documentos:
+        d["historial"] = filas("""SELECT id, version_documento, estado, subido FROM documentos
+                                  WHERE cadena_id=? ORDER BY version_documento DESC""", d["cadena_id"])
+    return jsonify(documentos)
+
+
+@rutas.post("/documentos/<int:documento_id>/procesar")
+def procesar(documento_id):
+    return jsonify(procesar_documento(documento_id))
+
+
+@rutas.get("/documentos/<int:documento_id>")
+def ver_documento(documento_id):
+    d = fila("SELECT * FROM documentos WHERE id=?", documento_id)
+    paginas = filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id)
+    for p in paginas:
+        p["observaciones"] = filas("SELECT * FROM observaciones WHERE pagina_id=? ORDER BY id", p["id"])
+    return jsonify({**d, "paginas": paginas})
+
+
+@rutas.get("/proyectos/<int:proyecto_id>/instancias")
+def listar_instancias(proyecto_id):
+    instancias = filas("SELECT * FROM muebles_instancias WHERE proyecto_id=? ORDER BY id", proyecto_id)
+    for i in instancias:
+        i["candidatos"] = [c for c in filas("""SELECT * FROM posibles_coincidencias
+                           WHERE (instancia_nueva_id=? OR instancia_existente_id=?) AND estado_revision='pendiente'""",
+                           i["id"], i["id"])]
+        for c in i["candidatos"]:
+            c["razones"] = json.loads(c["razones_json"])
+            otra_id = c["instancia_existente_id"] if c["instancia_nueva_id"] == i["id"] else c["instancia_nueva_id"]
+            c["otra"] = fila("SELECT id, nombre, estado FROM muebles_instancias WHERE id=?", otra_id)
+        i["versiones"] = filas("SELECT * FROM recetas_versiones WHERE instancia_id=? ORDER BY version DESC", i["id"])
+        i["origen_geometria"] = _origen_geometria(i["id"]) is not None
+    return jsonify(instancias)
+
+
+@rutas.post("/coincidencias/<int:cid>/resolver")
+def resolver_coincidencia(cid):
+    decision = cuerpo().get("decision")
+    if decision not in ("fusionar", "rechazar"):
+        raise Error("Decisión no válida: elegí fusionar o rechazar.")
+    fc = fila("SELECT * FROM posibles_coincidencias WHERE id=?", cid)
+    if fc["estado_revision"] != "pendiente":
+        raise Error("Esta coincidencia ya fue revisada.")
+    if decision == "fusionar":
+        _fusionar(fc["instancia_nueva_id"], fc["instancia_existente_id"])
+        actualizar("posibles_coincidencias", cid, estado_revision="fusionada", revisado=datetime.now().isoformat())
+    else:
+        actualizar("posibles_coincidencias", cid, estado_revision="rechazada", revisado=datetime.now().isoformat())
+    db().commit()
+    return jsonify({})
+
+
+@rutas.post("/instancias/<int:instancia_id>/confirmar")
+def confirmar(instancia_id):
+    return jsonify(confirmar_instancia(instancia_id, cuerpo().get("opciones")))
+
+
+@rutas.post("/instancias/<int:instancia_id>/descartar")
+def descartar(instancia_id):
+    fila("SELECT id FROM muebles_instancias WHERE id=?", instancia_id)
+    actualizar("muebles_instancias", instancia_id, estado="descartada", actualizado=datetime.now().isoformat())
+    db().commit()
+    return jsonify({})
+
+
+@rutas.get("/proyectos/<int:proyecto_id>/perfil")
+def ver_perfil(proyecto_id):
+    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    return jsonify(perfil_de(proyecto_id))
+
+
+@rutas.post("/proyectos/<int:proyecto_id>/perfil")
+def guardar_perfil(proyecto_id):
+    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    f = cuerpo()
+    insertar("perfiles_constructivos", proyecto_id=proyecto_id,
+             nombre=texto(f.get("nombre") or "Perfil del proyecto", "nombre"),
+             espesor=numero(f.get("espesor") or "18", 0), luz=numero(f.get("luz") or "3", 0, True),
+             retiro=numero(f.get("retiro") or "0", 0, True), fondo=numero(f.get("fondo") or "3", 1, True),
+             creado=date.today().isoformat())
+    db().commit()
+    return jsonify(perfil_de(proyecto_id))
