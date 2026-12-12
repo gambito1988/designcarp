@@ -66,25 +66,54 @@ def registrar_documento(proyecto_id, contenido, nombre_original, reemplaza_docum
             doc.close()
         except pdfium.PdfiumError:
             raise Error("El PDF está dañado o tiene contraseña.")
-    CARPETA.mkdir(exist_ok=True)
-    archivo = f"{uuid.uuid4().hex}.pdf"
-    (CARPETA / archivo).write_bytes(contenido)
-    plano_id = insertar("planos", nombre=str(nombre_original)[:150], archivo=archivo, paginas=paginas_total,
-                        subido=date.today().isoformat())
+    # Todas las validaciones que pueden fallar se hacen antes de crear el archivo
+    # y la fila legacy. Así una referencia de versión inválida no deja residuos.
     anterior, version, cadena_id = None, 1, 0
     if reemplaza_documento_id:
         anterior = fila("SELECT * FROM documentos WHERE id=? AND proyecto_id=?", reemplaza_documento_id, proyecto_id)
         version, cadena_id = anterior["version_documento"] + 1, anterior["cadena_id"]
-    did = insertar("documentos", proyecto_id=proyecto_id, plano_id_legacy=plano_id,
-                   nombre_original=str(nombre_original)[:150], hash_sha256=hash_sha256, tamano_bytes=len(contenido),
-                   version_documento=version, cadena_id=cadena_id, reemplaza_documento_id=reemplaza_documento_id,
-                   estado="activo", subido=date.today().isoformat())
-    if not cadena_id:  # primer documento de una cadena: la cadena es él mismo
-        actualizar("documentos", did, cadena_id=did)
-    if anterior:
-        actualizar("documentos", anterior["id"], estado="superado")
-    db().commit()
+    CARPETA.mkdir(exist_ok=True)
+    archivo = f"{uuid.uuid4().hex}.pdf"
+    ruta_archivo = CARPETA / archivo
+    try:
+        ruta_archivo.write_bytes(contenido)
+        plano_id = insertar("planos", nombre=str(nombre_original)[:150], archivo=archivo, paginas=paginas_total,
+                            subido=date.today().isoformat())
+        did = insertar("documentos", proyecto_id=proyecto_id, plano_id_legacy=plano_id,
+                       nombre_original=str(nombre_original)[:150], hash_sha256=hash_sha256, tamano_bytes=len(contenido),
+                       version_documento=version, cadena_id=cadena_id, reemplaza_documento_id=reemplaza_documento_id,
+                       estado="activo", subido=date.today().isoformat())
+        if not cadena_id:  # primer documento de una cadena: la cadena es él mismo
+            actualizar("documentos", did, cadena_id=did)
+        if anterior:
+            actualizar("documentos", anterior["id"], estado="superado")
+        db().commit()
+    except Exception:
+        db().rollback()
+        ruta_archivo.unlink(missing_ok=True)
+        raise
     return {"id": did, "duplicado": False, "plano_id": plano_id}
+
+
+def huella_pagina(pagina, texto_pagina, cotas_pagina):
+    """Huella de contenido visible, no solo de texto.
+
+    El texto y las cotas detectadas no cambian cuando se modifica únicamente una línea,
+    una división o una puerta del dibujo. Se suma un render pequeño de la página para
+    que esas revisiones sigan entrando al análisis incremental.
+    """
+    mapa = pagina.render(scale=0.5)
+    try:
+        visual = bytes(mapa.buffer)
+        dimensiones = f"{mapa.width}x{mapa.height}x{mapa.stride}".encode()
+    finally:
+        mapa.close()
+    h = hashlib.sha256()
+    h.update(texto_pagina.encode("utf-8"))
+    h.update(repr(cotas_pagina).encode("utf-8"))
+    h.update(dimensiones)
+    h.update(visual)
+    return h.hexdigest()
 
 
 def extraer_paginas(documento_id):
@@ -95,12 +124,43 @@ def extraer_paginas(documento_id):
     for n in range(1, plano["paginas"] + 1):
         if n in existentes:
             continue
-        texto_pagina, cotas_pagina = pagina_de(plano["id"], n, lambda p: (texto_de(p), cotas(p)))
-        hash_contenido = hashlib.sha256((texto_pagina + "|" + repr(cotas_pagina)).encode()).hexdigest()
+        texto_pagina, cotas_pagina, hash_contenido = pagina_de(
+            plano["id"], n,
+            lambda p: (texto_de(p), cotas(p), huella_pagina(p, texto_de(p), cotas(p)))
+        )
         insertar("paginas", documento_id=documento_id, numero=n, hash_contenido=hash_contenido,
                  texto_extraido=texto_pagina, estado_procesamiento="pendiente", procesado=None)
     db().commit()
     return filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id)
+
+
+def heredar_analisis(pagina_id, pagina_anterior_id, procesamiento_id):
+    """Copia la evidencia de una página idéntica a la nueva versión.
+
+    No se vuelve a reconocer nada: las evidencias siguen apuntando a la página fuente
+    original, pero la nueva página queda vinculada a las mismas instancias y se puede
+    revisar como parte de la versión actual del documento.
+    """
+    vistas = {}
+    for vista in filas("SELECT * FROM vistas WHERE pagina_id=? ORDER BY id", pagina_anterior_id):
+        vistas[vista["id"]] = insertar(
+            "vistas", pagina_id=pagina_id, tipo=vista["tipo"], bounding_box=vista["bounding_box"],
+            confianza=vista["confianza"], creado=datetime.now().isoformat())
+    cantidad = 0
+    for observacion in filas("SELECT * FROM observaciones WHERE pagina_id=? ORDER BY id", pagina_anterior_id):
+        oid = insertar(
+            "observaciones", pagina_id=pagina_id, vista_id=vistas.get(observacion["vista_id"]),
+            instancia_id=observacion["instancia_id"], tipo=observacion["tipo"],
+            valor_json=observacion["valor_json"], bounding_box=observacion["bounding_box"],
+            confianza=observacion["confianza"], origen=observacion["origen"],
+            procesamiento_id=procesamiento_id, creado=datetime.now().isoformat())
+        for evidencia in filas("SELECT * FROM evidencias WHERE observacion_id=? ORDER BY id", observacion["id"]):
+            insertar("evidencias", observacion_id=oid, documento_id=evidencia["documento_id"],
+                     pagina_id=evidencia["pagina_id"], metodo=evidencia["metodo"],
+                     bounding_box=evidencia["bounding_box"], valor_original=evidencia["valor_original"],
+                     confianza=evidencia["confianza"], creado=datetime.now().isoformat())
+        cantidad += 1
+    return cantidad
 
 
 def clasificar_paginas(documento_id):
@@ -308,15 +368,18 @@ def procesar_documento(documento_id):
                        iniciado=datetime.now().isoformat(), finalizado=None, resumen_json="{}", errores_json="[]",
                        estado="en_curso")
     db().commit()
-    resumen = {"paginas_nuevas": 0, "paginas_modificadas": 0, "paginas_sin_cambios": 0, "observaciones": 0,
-              "instancias_nuevas": 0, "candidatos": 0}
+    resumen = {"paginas_nuevas": 0, "paginas_modificadas": 0, "paginas_sin_cambios": 0,
+              "observaciones": 0, "observaciones_heredadas": 0, "instancias_nuevas": 0, "candidatos": 0}
     errores = []
     for p in filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id):
         ya_procesada = p["estado_procesamiento"] == "procesada"
         estado = clasificacion.get(p["numero"], "nueva")
         if ya_procesada or estado == "igual":
             resumen["paginas_sin_cambios"] += 1
-            if not ya_procesada:  # página igual a la versión anterior: se marca sin reanalizar
+            if not ya_procesada:  # página igual: conserva su análisis y no se vuelve a reconocer
+                anterior_id = d["reemplaza_documento_id"]
+                pagina_anterior = fila("SELECT id FROM paginas WHERE documento_id=? AND numero=?", anterior_id, p["numero"])
+                resumen["observaciones_heredadas"] += heredar_analisis(p["id"], pagina_anterior["id"], proc_id)
                 actualizar("paginas", p["id"], estado_procesamiento="procesada", procesado=datetime.now().isoformat())
             continue
         resumen["paginas_nuevas" if estado == "nueva" else "paginas_modificadas"] += 1

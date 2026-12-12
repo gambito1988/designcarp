@@ -55,6 +55,12 @@ assert repetido["duplicado"] is True and repetido["id"] == d1["id"]
 assert len(consultar("SELECT id FROM planos")) == 1
 assert len(consultar("SELECT id FROM documentos WHERE proyecto_id=?", pid)) == 1
 
+# Una referencia de versión inválida se rechaza antes de crear archivos o filas legacy.
+planos_antes = consultar("SELECT id FROM planos")
+pedir(f"proyectos/{pid}/documentos", {"nombre": "invalido.pdf", "contenido": v2,
+                                       "reemplaza_documento_id": 999999}, 400)
+assert consultar("SELECT id FROM planos") == planos_antes
+
 # 2) Procesar el mismo documento dos veces no duplica páginas ni observaciones, pero sí
 #    agrega una fila en 'procesamientos' por corrida.
 r1 = pedir(f"documentos/{d1['id']}/procesar")
@@ -81,9 +87,24 @@ r3 = pedir(f"documentos/{d2['id']}/procesar")
 assert r3["resumen"]["paginas_sin_cambios"] == 1 and r3["resumen"]["paginas_modificadas"] == 1
 pag2 = consultar("SELECT id, numero, estado_procesamiento FROM paginas WHERE documento_id=? ORDER BY numero", d2["id"])
 assert [p["estado_procesamiento"] for p in pag2] == ["procesada", "procesada"]
-assert consultar("SELECT id FROM observaciones WHERE pagina_id=?", pag2[0]["id"]) == []  # igual: nada nuevo
+# Igual: no se vuelve a detectar, pero se heredan las evidencias y sus instancias de la página fuente.
+obs_igual = consultar("SELECT id, instancia_id FROM observaciones WHERE pagina_id=?", pag2[0]["id"])
+assert obs_igual and r3["resumen"]["observaciones_heredadas"] == len(obs_igual)
+assert consultar("""SELECT e.documento_id FROM evidencias e WHERE e.observacion_id=?""", obs_igual[0]["id"])[0]["documento_id"] == d1["id"]
 assert consultar("SELECT id FROM observaciones WHERE pagina_id=?", pag2[1]["id"]) != []  # modificada: sí
 assert una("SELECT estado FROM documentos WHERE id=?", d1["id"])["estado"] == "superado"
+
+# La huella incluye lo que se ve en la página: un cambio gráfico no queda oculto aunque
+# texto y cotas coincidan.
+class MapaFalso:
+    width, height, stride = 2, 1, 2
+    def __init__(self, contenido): self.buffer, self.cerrado = contenido, False
+    def close(self): self.cerrado = True
+class PaginaFalsa:
+    def __init__(self, contenido): self.contenido = contenido
+    def render(self, scale): return MapaFalso(self.contenido)
+assert incremental.huella_pagina(PaginaFalsa(b"AA"), "mismo texto", []) != \
+       incremental.huella_pagina(PaginaFalsa(b"BB"), "mismo texto", [])
 
 # 3b) Fase 4: cada página procesada genera una fila en 'vistas'. Estos PDF sintéticos no tienen
 #     dibujo vectorial, así que geometria.leer no reconoce nada y queda 'desconocida'.

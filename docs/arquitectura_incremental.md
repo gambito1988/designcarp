@@ -131,8 +131,9 @@ recibió una guarda de una línea (`if (!ruta) return;`) antes de intentar `api(
   (los pesos y el umbral de `generar_candidatos()`, ver decisión 6 más abajo).
 - **Fase 2** — `incremental.py` (blueprint `/api/incremental`): registrar proyectos y
   documentos (con deduplicación por hash SHA-256 del archivo y versionado explícito),
-  extraer páginas (hash por página = `sha256(texto + cotas)`, para saltar las que no
-  cambiaron entre versiones), clasificarlas (`nueva`/`igual`/`modificada`/`eliminada`),
+  extraer páginas (huella por página = texto, cotas y un render reducido de lo visible,
+  para detectar también cambios solo gráficos), clasificarlas
+  (`nueva`/`igual`/`modificada`/`eliminada`),
   procesarlas (reutilizando `planos.texto_de/cotas/pagina_de` y, cuando hay dibujo
   vectorial reconocible, `geometria.leer` — envuelto en `try/except` porque la mayoría
   de las páginas no cumplen su mínimo), fingerprint determinista y generación de
@@ -144,10 +145,10 @@ recibió una guarda de una línea (`if (!ruta) return;`) antes de intentar `api(
   inequívoca, `detector.seguro=True`) o `"suposición"` (habitual en el ambiente,
   `detector.seguro=False`), con confianza 90 o 30 (sobre 100) respectivamente.
 
-**Limitación explícita, no oculta**: una página clasificada `igual` entre dos versiones
-de un documento no genera observaciones nuevas ni arrastra las de la versión anterior —
-queda marcada `procesada` sin más. Arrastrar observaciones entre versiones es trabajo de
-un incremento futuro.
+Una página clasificada `igual` no se analiza otra vez: copia sus observaciones para que
+la versión nueva mantenga la relación con las mismas instancias, mientras las evidencias
+siguen apuntando a la página fuente original. Así se evita duplicar reconocimiento y no
+se pierde trazabilidad entre versiones.
 
 Pruebas: `test_incremental.py` (mismo patrón que `test_recetas.py`) cubre, además de los
 cuatro casos de Fase 1-3 (subir el mismo archivo dos veces, procesar el mismo documento
