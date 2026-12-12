@@ -1,13 +1,15 @@
 """Base de datos local y conversión de números."""
 import re
 import sqlite3
+import sys
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 from flask import g
 
-BASE = Path(__file__).parent
+BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
+RECURSOS = Path(getattr(sys, "_MEIPASS", "")) if getattr(sys, "frozen", False) else BASE
 RUTA = BASE / "designcarp.db"
 
 CONFIG_INICIAL = {
@@ -72,7 +74,7 @@ COLUMNAS = {
 def iniciar():
     """Crea las tablas y guarda una copia diaria en la carpeta 'copias'."""
     con = sqlite3.connect(RUTA)
-    con.executescript((BASE / "schema.sql").read_text(encoding="utf-8"))
+    con.executescript((RECURSOS / "schema.sql").read_text(encoding="utf-8"))
     for tabla, nuevas in COLUMNAS.items():  # actualiza bases creadas con la versión anterior
         existentes = {r[1] for r in con.execute(f"PRAGMA table_info({tabla})")}
         for nombre, tipo in nuevas.items():

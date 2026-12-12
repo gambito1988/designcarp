@@ -5,7 +5,18 @@ Presupuestos para carpintería. App local para Windows (Python, Flask y SQLite),
 ## Cómo iniciarla
 
 Doble clic en `iniciar.bat`. La primera vez crea el entorno e instala Flask (necesita internet).
-Se abre en http://127.0.0.1:5001
+Abre su propia ventana (no el navegador), sirviendo por dentro en http://127.0.0.1:5001
+
+## Instalador para Windows
+
+`build_instalador.bat` genera `dist_instalador\DesignCarp-Setup.exe`: un instalador que no requiere
+tener Python instalado. Crea accesos directos (menú inicio y, si se elige, escritorio) y un
+desinstalador; al desinstalar conserva la base de datos y las carpetas `copias/` y `planos/`.
+
+Para compilarlo hace falta, en esta PC, Python (para PyInstaller, que empaqueta la app) e
+[Inno Setup 6](https://jrsoftware.org/isinfo.php) (que compila `installer\DesignCarp.iss`; se puede
+instalar con `winget install JRSoftware.InnoSetup`). Una vez generado, `DesignCarp-Setup.exe` se
+puede copiar a cualquier PC con Windows sin instalar nada de eso ahí.
 
 ## Primeros pasos
 
@@ -54,7 +65,7 @@ vista para imprimir y copia diaria de la base en `copias/`.
 ## Pendiente
 
 Desarme de vistas sin interior (cocinas, baños), optimización de corte, vista 3D, duplicar y versionar presupuestos, editar o borrar clientes,
-copia de seguridad fuera del disco, ejecutable `.exe`.
+copia de seguridad fuera del disco.
 
 La vista del cliente no es una factura. Confirmar con un contador los datos legales y el IVA.
 

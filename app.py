@@ -1,10 +1,10 @@
 """DesignCarp: presupuestos para carpintería. Ejecutar: python app.py"""
 import json
 import threading
-import webbrowser
 from datetime import date
 from urllib.parse import urlsplit
 
+import webview
 from flask import Flask, abort, g, jsonify, request, send_file
 
 from calculo import calcular, dividir
@@ -15,9 +15,9 @@ import precios_ejemplo
 import planos
 import desarme
 import incremental
-from db import BASE, Error, actualizar, config, db, fila, filas, iniciar, insertar, numero, texto
+from db import RECURSOS, Error, actualizar, config, db, fila, filas, iniciar, insertar, numero, texto
 
-app = Flask(__name__, static_folder=str(BASE / "web"), static_url_path="")
+app = Flask(__name__, static_folder=str(RECURSOS / "web"), static_url_path="")
 
 ESTADOS = ("borrador", "enviado", "aprobado", "rechazado", "vencido")
 TIPOS = ("material", "mano", "otro", "fijo")
@@ -302,5 +302,9 @@ app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024
 
 if __name__ == "__main__":
     iniciar()
-    threading.Timer(1, webbrowser.open, [f"http://127.0.0.1:{PUERTO}"]).start()
-    app.run(host="127.0.0.1", port=PUERTO)
+    threading.Thread(
+        target=lambda: app.run(host="127.0.0.1", port=PUERTO, use_reloader=False, threaded=True),
+        daemon=True,
+    ).start()
+    webview.create_window("DesignCarp", f"http://127.0.0.1:{PUERTO}", width=1280, height=800, min_size=(900, 600))
+    webview.start()
