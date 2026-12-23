@@ -15,9 +15,11 @@ PRAGMA user_version. Si algo falla, no queda nada a medias.
 El registro es explícito (no se buscan archivos en disco) para que PyInstaller las incluya
 en el instalador sin configuración extra.
 """
-from . import m001_base, m002_ambientes_eventos, m003_lectura_pdf, m004_vistas, m005_hallazgos, m006_reglas_catalogos
+from . import m001_base, m002_ambientes_eventos, m003_lectura_pdf, m004_vistas, m005_hallazgos, m006_reglas_catalogos, \
+    m007_revisiones_receta
 
-MIGRACIONES = [m001_base, m002_ambientes_eventos, m003_lectura_pdf, m004_vistas, m005_hallazgos, m006_reglas_catalogos]
+MIGRACIONES = [m001_base, m002_ambientes_eventos, m003_lectura_pdf, m004_vistas, m005_hallazgos, m006_reglas_catalogos,
+               m007_revisiones_receta]
 
 
 def ultima():

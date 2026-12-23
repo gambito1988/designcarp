@@ -25,6 +25,8 @@ from muebleia import eventos, ocr
 from muebleia.pdf import pagina as lectura_pdf
 from muebleia.recognition import asociar, identidad
 from muebleia.recognition import vistas as reconocer_vistas
+from muebleia.recipes import estados as estados_receta
+from muebleia.recipes import receta as recetas_fab
 from muebleia.rules import catalogo as fichas
 from muebleia.rules import reglas as R
 from planos import CANDADO, CARPETA, borrar_archivos, cotas, guardar_archivos, pagina_de, preparar, texto_de
@@ -409,9 +411,37 @@ def _ajustes(opciones):
     return salida
 
 
-def _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, motivo, cambios=None):
+def _identificacion(instancia, version):
+    a = atributos_de_instancia(instancia["id"])
+    ambiente = (fila("SELECT nombre FROM ambientes WHERE id=?", instancia["ambiente_id"])["nombre"]
+                if instancia.get("ambiente_id") else None)
+    proyecto = fila("SELECT nombre FROM proyectos WHERE id=?", instancia["proyecto_id"])["nombre"]
+    return {"instancia_id": instancia["id"], "nombre": instancia["nombre"],
+            "codigo": sorted(a["codigos"])[0] if a["codigos"] else None, "proyecto": proyecto,
+            "ambiente": ambiente, "ubicacion": a["ubicacion"], "revision": version}
+
+
+def _origen_receta(instancia_id):
+    documentos = filas("""SELECT DISTINCT d.nombre_original AS documento, d.version_documento AS version,
+                                 d.hash_sha256 AS hash, p.numero AS pagina
+                          FROM vistas_instancias vi JOIN vistas v ON v.id=vi.vista_id JOIN paginas p ON p.id=v.pagina_id
+                          JOIN documentos d ON d.id=p.documento_id
+                          WHERE vi.instancia_id=? AND vi.estado_revision<>'rechazada' AND v.vigente=1
+                          ORDER BY d.id, p.numero""", instancia_id)
+    return {"metodo": "geometría del dibujo vectorial (geometria.py) y reglas constructivas",
+            "documentos": documentos}
+
+
+def _receta(instancia, version, vig, resultado, validacion, lectura):
+    materiales = {m["id"]: m for m in filas("SELECT * FROM materiales")}
+    return recetas_fab.armar(_identificacion(instancia, version), _origen_receta(instancia["id"]), lectura,
+                             resultado, vig, materiales, validacion)
+
+
+def _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, motivo, cambios=None, receta=None):
     siguiente = fila("SELECT COALESCE(MAX(version), 0) AS v FROM recetas_versiones WHERE instancia_id=?",
                      instancia["id"])["v"] + 1
+    receta = receta or _receta(instancia, siguiente, vig, resultado, validacion, lectura)
     usadas = resultado["reglas_usadas"]
     parametros = {**{k: vig["reglas"][k]["valor"] for k in PERFIL}, "ajustes": ajustes,
                   "reglas": {"taller": vig["reglas_taller_id"], "proyecto": vig["reglas_proyecto_id"],
@@ -426,6 +456,7 @@ def _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, mo
                                              "avisos": resultado["avisos"], "profundidad": resultado["profundidad"],
                                              "reglas_usadas": usadas, "validacion": validacion,
                                              "cambios": cambios or [], "lectura": lectura}, ensure_ascii=False),
+                   receta_json=json.dumps(receta, ensure_ascii=False), hash_receta=recetas_fab.hash_de(receta),
                    estado="borrador", motivo=motivo, creado=datetime.now().isoformat())
     return vid, siguiente
 
@@ -462,7 +493,7 @@ def _desactualizado(version, vig):
     distintas = [k for k, r in p["reglas_vigentes"].items()
                  if (r["valor"], r["estado"]) != (vig["reglas"][k]["valor"], vig["reglas"][k]["estado"])
                  and k not in (p.get("ajustes") or {})]
-    for s in ("bisagra", "corredera", "placa_caja", "placa_fondo"):
+    for s in ("bisagra", "corredera", "placa_caja", "placa_frente", "placa_fondo", "canto", "canto_frente"):
         if (p.get("elegidos") or {}).get(s) != vig["elegidos"].get(s):
             distintas.append(s)
     return distintas
@@ -535,7 +566,9 @@ def recalcular_instancia(instancia_id, motivo):
     except Error as e:
         return {**base, "resultado": "omitido", "motivo": str(e)}
     cambios = _diferencias(despiece, resultado)
-    if not cambios and despiece.get("validacion") == validacion and not _desactualizado(ultima, vig):
+    receta = _receta(instancia, ultima["version"], vig, resultado, validacion, lectura)
+    # una revisión anterior a la Fase 6 no tiene receta: recalcular le da una revisión nueva con receta
+    if ultima["hash_receta"] and recetas_fab.hash_de(receta) == ultima["hash_receta"]:
         return {**base, "resultado": "sin_cambios"}
     vid, siguiente = _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, motivo, cambios)
     eventos.registrar(instancia["proyecto_id"], "instancia", instancia_id, "despiece_recalculado",
@@ -552,6 +585,137 @@ def recalcular_proyecto(proyecto_id, motivo):
                    proyecto_id):
         salida.append(recalcular_instancia(i["id"], motivo))
     return salida
+
+
+# --- revisiones de receta: validar, liberar, exportar y presupuestar (Fase 6, §9, §16, §18) ---
+
+def _revision(receta_version_id):
+    r = fila("SELECT * FROM recetas_versiones WHERE id=?", receta_version_id)
+    ultima = fila("SELECT MAX(version) AS v FROM recetas_versiones WHERE instancia_id=?", r["instancia_id"])["v"]
+    r["vigente"] = r["version"] == ultima
+    r["receta"] = json.loads(r["receta_json"])
+    return r
+
+
+def _problemas(r, campos_revisados):
+    if not r["receta"]:
+        raise Error("Esta revisión es anterior a las recetas completas: recalculá el despiece para obtener una nueva.")
+    materiales = {m["id"]: m for m in filas("SELECT * FROM materiales")}
+    return estados_receta.problemas(r["receta"], bloqueos_de(r["instancia_id"]), campos_revisados, materiales)
+
+
+def _cambiar_estado(r, estado, motivo):
+    db().execute("UPDATE recetas_versiones SET estado=?, estado_motivo=?, estado_cambiado=? WHERE id=?",
+                 (estado, motivo[:300], datetime.now().isoformat(timespec="seconds"), r["id"]))
+
+
+def validar_receta(receta_version_id, campos_revisados=False):
+    r = _revision(receta_version_id)
+    error = estados_receta.puede_validar(r["estado"], r["vigente"])
+    if error:
+        raise Error(error)
+    lista = _problemas(r, campos_revisados)
+    bloqueos = [x for x in lista if x["nivel"] == "BLOCKER"]
+    nuevo = "en_revision" if bloqueos else "validada"
+    _cambiar_estado(r, nuevo, f"{len(bloqueos)} bloqueos" if bloqueos else "sin bloqueos; medidas revisadas")
+    i = fila("SELECT proyecto_id FROM muebles_instancias WHERE id=?", r["instancia_id"])
+    eventos.registrar(i["proyecto_id"], "receta", r["id"], "receta_validada" if not bloqueos else "receta_en_revision",
+                      {"estado": r["estado"], "version": r["version"]},
+                      {"estado": nuevo, "bloqueos": [b["texto"] for b in bloqueos],
+                       "medidas_revisadas": bool(campos_revisados), "hash": r["hash_receta"]})
+    db().commit()
+    return {"id": r["id"], "estado": nuevo, "estado_spec": estados_receta.ESTADOS[nuevo], "problemas": lista}
+
+
+def liberar_receta(receta_version_id, notas=""):
+    """Aprobación explícita (§16): queda quién, cuándo, la revisión exacta (hash de su receta) y las notas."""
+    r = _revision(receta_version_id)
+    error = estados_receta.puede_liberar(r["estado"], r["vigente"])
+    if error:
+        raise Error(error)
+    bloqueos = [x for x in _problemas(r, True) if x["nivel"] == "BLOCKER"]
+    if bloqueos:  # algo cambió desde la validación (por ejemplo, un conflicto nuevo en la bandeja)
+        raise Error("No se puede liberar: " + "; ".join(b["texto"] for b in bloqueos))
+    ahora = datetime.now().isoformat(timespec="seconds")
+    aid = insertar("aprobaciones", receta_version_id=r["id"], usuario=eventos.USUARIO, aprobado=ahora,
+                   hash_receta=r["hash_receta"], notas=str(notas or "")[:500])
+    _cambiar_estado(r, "liberada", f"aprobación {aid}")
+    for anterior in filas("SELECT * FROM recetas_versiones WHERE instancia_id=? AND version<? AND estado<>'reemplazada'",
+                          r["instancia_id"], r["version"]):
+        _cambiar_estado(anterior, "reemplazada", f"reemplazada por la versión {r['version']}")
+    i = fila("SELECT proyecto_id FROM muebles_instancias WHERE id=?", r["instancia_id"])
+    eventos.registrar(i["proyecto_id"], "receta", r["id"], "receta_liberada", {"estado": "validada"},
+                      {"estado": "liberada", "version": r["version"], "aprobacion": aid, "hash": r["hash_receta"],
+                       "notas": str(notas or "")[:500]})
+    db().commit()
+    return {"id": r["id"], "estado": "liberada", "aprobacion": aid}
+
+
+def exportar_receta(receta_version_id):
+    """JSON versionado de la receta tal cual se guardó (§18). Solo una liberada es orden de fabricación."""
+    r = _revision(receta_version_id)
+    if not r["receta"]:
+        raise Error("Esta revisión es anterior a las recetas completas: recalculá el despiece para exportarla.")
+    aprobacion = filas("SELECT usuario, aprobado, hash_receta, notas FROM aprobaciones WHERE receta_version_id=? "
+                       "ORDER BY id DESC LIMIT 1", r["id"])
+    return {"formato": recetas_fab.FORMATO, "version_formato": recetas_fab.VERSION_FORMATO,
+            "revision": r["version"], "estado": r["estado"], "estado_spec": estados_receta.ESTADOS[r["estado"]],
+            "orden_de_fabricacion": r["estado"] == "liberada",
+            "aviso": "" if r["estado"] == "liberada" else
+            "NO ES UNA ORDEN DE FABRICACIÓN: la receta no está liberada.",
+            "aprobacion": aprobacion[0] if aprobacion else None, "hash": r["hash_receta"], "receta": r["receta"]}
+
+
+def presupuestar_receta(receta_version_id, presupuesto_id, horas="0", elegidos=None):
+    """Agrega la revisión a un presupuesto en borrador, vinculada a ella (§18). Placas y cantos salen de la
+    receta; los herrajes, del material vinculado a su modelo o del que se elija acá."""
+    from muebles import borrador, guardar_mueble
+    r = _revision(receta_version_id)
+    receta = r["receta"]
+    if not receta:
+        raise Error("Esta revisión es anterior a las recetas completas: recalculá el despiece para presupuestarla.")
+    p = borrador(presupuesto_id)
+    materiales = {m["id"]: m for m in filas("SELECT * FROM materiales")}
+    elegidos = elegidos or {}
+    faltan, lineas = [], []
+    for x in receta["piezas"]:
+        if not x["material"]:
+            faltan.append(f"{x['codigo']} {x['nombre']} (placa)")
+            continue
+        canto = x["cantos"]["material"]
+        if (x["cantos"]["lados_largo"] or x["cantos"]["lados_ancho"]) and not canto:
+            faltan.append(f"{x['codigo']} {x['nombre']} (canto)")
+            continue
+        lineas.append({"tipo": "pieza", "nombre": f"{x['codigo']} {x['nombre']}", "material_id": x["material"]["id"],
+                       "cantidad": str(x["cantidad"]), "largo": str(x["largo"]), "ancho": str(x["ancho"]),
+                       "canto_id": canto["id"] if canto else None, "canto_largos": x["cantos"]["lados_largo"],
+                       "canto_anchos": x["cantos"]["lados_ancho"]})
+    for h in receta["herrajes"]:
+        material = (h["material"] or {}).get("id") or elegidos.get(h["rol"])
+        if not material:
+            faltan.append(f"{h['nombre']} (elegí su material)")
+            continue
+        lineas.append({"tipo": "herraje", "nombre": h["nombre"], "material_id": int(material),
+                       "cantidad": str(h["cantidad"]), "largo": "", "ancho": "", "canto_id": None,
+                       "canto_largos": 0, "canto_anchos": 0})
+    if faltan:
+        raise Error("Faltan materiales para presupuestar: " + "; ".join(faltan) + ".")
+    for x in lineas:
+        if x["material_id"] not in materiales:
+            raise Error("Un material de la receta ya no está en el catálogo.")
+    dims = receta["dimensiones"]
+    medidas = {"ancho": round(sum(d["ancho"] for d in dims)), "alto": round(max((d["alto"] for d in dims), default=0)),
+               "prof": round(max((d["profundidad"] or 0 for d in dims), default=0))}
+    mid = guardar_mueble(p, lineas, materiales, {}, f"{receta['identificacion']['nombre']} (revisión {r['version']})", 1,
+                         numero(str(horas or "0"), 3, True), None,
+                         {"medidas": medidas, "cambios": {}, "origen": "receta",
+                          "receta_version": r["version"], "estado_receta": r["estado"], "hash": r["hash_receta"]})
+    db().execute("UPDATE muebles SET receta_version_id=?, instancia_id=? WHERE id=?", (r["id"], r["instancia_id"], mid))
+    i = fila("SELECT proyecto_id FROM muebles_instancias WHERE id=?", r["instancia_id"])
+    eventos.registrar(i["proyecto_id"], "receta", r["id"], "receta_presupuestada", {},
+                      {"presupuesto": p["id"], "mueble": mid, "version": r["version"], "estado": r["estado"]})
+    db().commit()
+    return {"mueble_id": mid}
 
 
 def guardar_reglas(proyecto_id, f):
@@ -1387,6 +1551,40 @@ def guardar_reglas_taller():
     r = guardar_reglas(None, cuerpo())
     db().commit()
     return jsonify({**r, "reglas": catalogo.vista(None)})
+
+
+@rutas.get("/recetas/<int:receta_version_id>")
+def ver_receta(receta_version_id):
+    r = _revision(receta_version_id)
+    revisada = r["estado"] in ("validada", "liberada", "reemplazada")
+    problemas = _problemas(r, revisada) if r["receta"] else []
+    aprobaciones = filas("SELECT * FROM aprobaciones WHERE receta_version_id=? ORDER BY id", r["id"])
+    return jsonify({"id": r["id"], "version": r["version"], "estado": r["estado"],
+                    "estado_spec": estados_receta.ESTADOS[r["estado"]], "vigente": r["vigente"],
+                    "motivo": r["motivo"], "estado_motivo": r["estado_motivo"], "hash": r["hash_receta"],
+                    "receta": r["receta"], "problemas": problemas, "aprobaciones": aprobaciones})
+
+
+@rutas.post("/recetas/<int:receta_version_id>/validar")
+def validar_receta_ruta(receta_version_id):
+    return jsonify(validar_receta(receta_version_id, bool(cuerpo().get("medidas_revisadas"))))
+
+
+@rutas.post("/recetas/<int:receta_version_id>/liberar")
+def liberar_receta_ruta(receta_version_id):
+    return jsonify(liberar_receta(receta_version_id, cuerpo().get("notas", "")))
+
+
+@rutas.get("/recetas/<int:receta_version_id>/exportar")
+def exportar_receta_ruta(receta_version_id):
+    return jsonify(exportar_receta(receta_version_id))
+
+
+@rutas.post("/recetas/<int:receta_version_id>/presupuestar")
+def presupuestar_receta_ruta(receta_version_id):
+    c = cuerpo()
+    return jsonify(presupuestar_receta(receta_version_id, c.get("presupuesto_id"), c.get("horas") or "0",
+                                       c.get("materiales") or {}))
 
 
 @rutas.post("/instancias/<int:instancia_id>/recalcular")

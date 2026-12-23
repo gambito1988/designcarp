@@ -3,6 +3,7 @@
 // y decidir —siempre una persona, nunca el programa solo— si dos muebles son el mismo.
 let proyectos = null, proyectoAbierto = null, proyectoDatos = null, cargandoProyectos = false;
 const lecturas = {}; // documento_id -> lo leído (se pide al abrir "Ver lo leído")
+const recetasAbiertas = {}; // receta_version_id -> receta con sus problemas (se pide al abrir "Ver receta")
 
 async function cargarProyectos() {
   try { proyectos = await api("incremental/proyectos"); avisar(""); dibujar(); }
@@ -22,6 +23,7 @@ async function cargarProyectoDatos() {
     ]);
     proyectoDatos = { documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos };
     for (const id of Object.keys(lecturas)) delete lecturas[id];
+    await Promise.all(Object.keys(recetasAbiertas).map(async (id) => { recetasAbiertas[id] = await api(`incremental/recetas/${id}`); }));
     avisar(""); dibujar();
   } catch (x) { avisar(x.message); }
 }
@@ -166,7 +168,17 @@ const EVENTOS = {
   asociacion_confirmada: "Dos vistas son del mismo mueble", asociacion_rechazada: "Dos vistas no son del mismo mueble",
   hallazgo_resuelto: "Hallazgo revisado", instancia_modificada: "Medidas de un mueble cambiadas por una versión nueva",
   reglas_guardadas: "Reglas constructivas guardadas (versión nueva)", despiece_recalculado: "Despiece recalculado por un cambio de reglas",
+  receta_validada: "Receta validada", receta_en_revision: "Receta en revisión (le faltan datos)",
+  receta_liberada: "Receta aprobada y liberada para fabricación", receta_presupuestada: "Revisión de receta agregada a un presupuesto",
 };
+
+// Estados de una revisión de receta (§9), en palabras del taller.
+const ESTADO_RECETA = {
+  borrador: { texto: "Borrador", clase: "supuesto" }, en_revision: { texto: "En revisión", clase: "conflicto" },
+  validada: { texto: "Validada", clase: "leido" }, liberada: { texto: "Liberada para fabricación", clase: "liberada" },
+  reemplazada: { texto: "Reemplazada", clase: "" },
+};
+const etiquetaReceta = (estado) => `<span class="etiqueta ${ESTADO_RECETA[estado]?.clase ?? ""}">${esc(ESTADO_RECETA[estado]?.texto ?? estado)}</span>`;
 
 // Estados de §8.1 en palabras del taller. "decidir": necesita que alguien elija; si no, solo confirmar.
 const HALLAZGO = {
@@ -256,6 +268,54 @@ function vistaDespieceInstancia(i) {
     (d.avisos.length ? `<p class="aviso">${d.avisos.map(esc).join("<br>")}</p>` : "");
 }
 
+function vistaRevisiones(i) {
+  const ultima = i.versiones[0];
+  return `<details ${i.versiones.some((v) => recetasAbiertas[v.id]) ? "open" : ""}><summary class="relleno">Receta: revisión ${ultima.version} ${etiquetaReceta(ultima.estado)}</summary>
+    ${tabla(["Revisión", "Estado", "Por qué se creó", "Fecha", ""], i.versiones.map((v) => `<tr>
+      <td>${v.version}</td><td>${etiquetaReceta(v.estado)}${v.estado_motivo ? `<br><span class="suave">${esc(v.estado_motivo)}</span>` : ""}</td>
+      <td class="suave">${esc(v.motivo)}</td><td>${dia(v.creado.slice(0, 10))}</td>
+      <td>${v.hash_receta ? `${boton("verreceta", v.id, recetasAbiertas[v.id] ? "Ocultar" : "Ver receta")} ${boton("exportarreceta", v.id, "Exportar JSON")}` : `<span class="suave">anterior a las recetas completas: recalculá</span>`}</td></tr>`), "")}
+    ${i.versiones.filter((v) => recetasAbiertas[v.id]).map((v) => vistaRecetaFab(recetasAbiertas[v.id], i)).join("")}</details>`;
+}
+
+function vistaRecetaFab(r, i) {
+  const x = r.receta, bloqueos = r.problemas.filter((p) => p.nivel === "BLOCKER"), avisos = r.problemas.filter((p) => p.nivel !== "BLOCKER");
+  const mat = (m) => m ? esc(m.nombre) : `<span class="etiqueta conflicto">sin elegir</span>`;
+  const lados = (c) => c.lados_largo || c.lados_ancho ? `${c.lados_largo} largo / ${c.lados_ancho} ancho · ${mat(c.material)} · ${c.metros} m` : "—";
+  const sueltos = [...new Set(x.herrajes.filter((h) => !h.material).map((h) => h.rol))];
+  const borradores = (typeof datos !== "undefined" ? datos.presupuestos : []).filter((p) => p.estado === "borrador");
+  const acciones = !r.vigente ? `<p class="suave">Es una revisión anterior: solo se puede ver y exportar.</p>` :
+    (["borrador", "en_revision"].includes(r.estado) ? `<form class="linea" data-recetavalidar="${r.id}">
+        <label class="tilde"><input type="checkbox" name="medidas_revisadas" value="1"> Revisé las medidas exteriores contra el plano</label>
+        <button>Validar</button></form>` : "") +
+    (r.estado === "validada" ? `<form class="linea" data-recetaliberar="${r.id}">
+        <label>Notas de la aprobación<input name="notas" maxlength="500"></label>
+        <button class="principal">Aprobar y liberar para fabricación</button></form>` : "");
+  const presupuestar = borradores.length ? `<form class="linea" data-recetapresupuestar="${r.id}">
+      <label>Presupuesto en borrador<select name="presupuesto_id">${borradores.map((p) => `<option value="${p.id}">N.º ${p.id} · ${esc(p.cliente)} · ${esc(p.descripcion)}</option>`).join("")}</select></label>
+      <label>Horas<input name="horas" value="0" inputmode="decimal"></label>
+      ${sueltos.map((rol) => `<label>Material para ${esc(x.herrajes.find((h) => h.rol === rol).nombre.toLowerCase())}<select name="material_${esc(rol)}"><option value="">elegí…</option>${datos.materiales.map((m) => `<option value="${m.id}">${esc(m.nombre)}</option>`).join("")}</select></label>`).join("")}
+      <button>Agregar al presupuesto</button></form>` : `<p class="suave">Para presupuestar esta revisión, creá un presupuesto en borrador.</p>`;
+  return `<section class="panel relleno receta-fab">
+    <h3>Receta ${esc(x.identificacion.codigo || "")} · ${esc(x.identificacion.nombre || "")} · revisión ${r.version} ${etiquetaReceta(r.estado)} <span class="suave">${esc(r.estado_spec)}</span></h3>
+    ${r.estado !== "liberada" ? `<p class="aviso"><strong>No es una orden de fabricación:</strong> la receta no está liberada.</p>` : ""}
+    ${bloqueos.length ? `<div class="aviso error"><strong>${bloqueos.length} bloqueos para validar:</strong><ul>${bloqueos.map((p) => `<li>${esc(p.texto)} <span class="suave">(${esc(p.origen)})</span></li>`).join("")}</ul></div>` : ""}
+    ${avisos.length ? `<details><summary class="relleno">${avisos.length} avisos y preguntas</summary><ul>${avisos.map((p) => `<li>${esc(p.texto)}</li>`).join("")}</ul></details>` : ""}
+    ${acciones}
+    <p class="suave">Origen: ${x.origen.documentos.map((d) => `${esc(d.documento)} v${d.version} p.${d.pagina}`).join(", ") || "—"} · medidas exteriores: ${x.dimensiones.map((d) => `${esc(d.modulo)} ${d.ancho} × ${d.alto} × ${d.profundidad} mm`).join("; ")} · huella ${esc(r.hash.slice(0, 12))}</p>
+    ${tabla(["Código", "Pieza", "Cant.", "Largo × ancho × esp.", "Material", "Cantos", "Veta"], x.piezas.map((p) => `<tr>
+      <td>${esc(p.codigo)}</td><td>${esc(p.modulo)} · ${esc(p.nombre)}${p.mecanizados.length ? `<br><span class="suave">${p.mecanizados.length} perforaciones</span>` : ""}</td><td>${p.cantidad}</td>
+      <td>${p.largo} × ${p.ancho} × ${p.espesor ?? "?"}<br><span class="suave">${esc(p.espesor_origen)}</span></td><td>${mat(p.material)}</td><td>${lados(p.cantos)}</td><td class="suave">${esc(p.veta)}</td></tr>`), "Sin piezas.")}
+    ${tabla(["Placa", "Piezas", "m²"], x.materiales.map((m) => `<tr><td>${esc(m.material.nombre)}</td><td>${m.piezas}</td><td>${m.m2.toLocaleString("es-AR")}</td></tr>`), "")}
+    ${tabla(["Canto", "Metros"], x.cantos.map((c) => `<tr><td>${esc(c.material.nombre)}</td><td>${c.metros.toLocaleString("es-AR")}</td></tr>`), "")}
+    ${tabla(["Herraje", "Cant.", "Modelo", "Material"], x.herrajes.map((h) => `<tr><td>${esc(h.modulo)} · ${esc(h.nombre)}</td><td>${h.cantidad}</td>
+      <td>${h.modelo ? `${esc(h.modelo.fabricante)} ${esc(h.modelo.modelo)}` : `<span class="suave">sin modelo</span>`}</td><td>${h.material ? esc(h.material.nombre) : `<span class="suave">—</span>`}</td></tr>`), "")}
+    <h4>Armado</h4><ol>${x.armado.map((a) => `<li>${esc(a.texto)}${a.piezas.length ? ` <span class="suave">(${a.piezas.length} piezas)</span>` : ""}</li>`).join("")}</ol>
+    <h4>Controles</h4><ul>${x.controles.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+    ${r.aprobaciones.length ? `<p class="suave">Aprobada por ${r.aprobaciones.map((a) => `${esc(a.usuario)} el ${esc(a.aprobado.replace("T", " "))}${a.notas ? ` («${esc(a.notas)}»)` : ""}`).join("; ")}.</p>` : ""}
+    ${presupuestar}</section>`;
+}
+
 function vistaValidacion(i) {
   const bloqueos = i.validacion.filter((x) => x.nivel === "BLOCKER"), otros = i.validacion.filter((x) => x.nivel !== "BLOCKER");
   if (!i.validacion.length) return i.versiones.length ? `<p class="suave">Todas las reglas que usa este despiece están confirmadas.</p>` : "";
@@ -283,7 +343,7 @@ function vistaInstancias(instancias, ambientes) {
         ${boton("descartarinstancia", i.id, "Descartar (no es un mueble real)")}</p>` : ""}
       ${i.reglas_cambiadas.length ? `<p class="aviso">Las reglas cambiaron desde que se calculó este despiece (${i.reglas_cambiadas.map(esc).join(", ")}). ${boton("recalcularinstancia", i.id, "Recalcular (versión nueva)")}</p>` : ""}
       ${vistaValidacion(i)}
-      ${i.versiones.length ? `<details><summary class="relleno">Ver despiece generado</summary>${vistaDespieceInstancia(i)}</details>` : ""}
+      ${i.versiones.length ? `<details><summary class="relleno">Ver despiece generado</summary>${vistaDespieceInstancia(i)}</details>${vistaRevisiones(i)}` : ""}
     </section>`;
   }).join("");
 }
@@ -348,6 +408,20 @@ document.addEventListener("click", async (e) => {
       return avisar("Decisión guardada en el historial.", "ok");
     } catch (x) { return avisar(x.message); }
   }
+  if (d.verreceta) {
+    if (recetasAbiertas[d.verreceta]) { delete recetasAbiertas[d.verreceta]; return dibujar(); }
+    try { recetasAbiertas[d.verreceta] = await api(`incremental/recetas/${d.verreceta}`); return dibujar(); }
+    catch (x) { return avisar(x.message); }
+  }
+  if (d.exportarreceta) {
+    try {
+      const j = await api(`incremental/recetas/${d.exportarreceta}/exportar`);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(j, null, 2)], { type: "application/json" }));
+      a.download = `receta-${j.receta.identificacion.codigo || j.receta.identificacion.instancia_id}-rev${j.revision}-${j.estado}.json`; a.click();
+      return avisar(j.orden_de_fabricacion ? "Receta exportada." : "Receta exportada. No es una orden de fabricación: no está liberada.", "ok");
+    } catch (x) { return avisar(x.message); }
+  }
   if (d.recalcularinstancia) {
     try {
       const r = await api(`incremental/instancias/${d.recalcularinstancia}/recalcular`, {});
@@ -375,7 +449,31 @@ document.addEventListener("click", async (e) => {
 });
 
 document.addEventListener("submit", async (e) => {
-  const ruta = e.target.dataset.incrruta;
+  const f = e.target.dataset;
+  if (f.recetavalidar || f.recetaliberar || f.recetapresupuestar) {
+    e.preventDefault();
+    const envio = Object.fromEntries(new FormData(e.target));
+    try {
+      if (f.recetavalidar) {
+        const r = await api(`incremental/recetas/${f.recetavalidar}/validar`, { medidas_revisadas: Boolean(envio.medidas_revisadas) });
+        recetasAbiertas[f.recetavalidar] = true;
+        await cargarProyectoDatos();
+        const n = r.problemas.filter((p) => p.nivel === "BLOCKER").length;
+        return avisar(r.estado === "validada" ? "Receta validada. Falta la aprobación para liberarla." : `Queda en revisión: ${n} bloqueos (están en la receta).`, r.estado === "validada" ? "ok" : undefined);
+      }
+      if (f.recetaliberar) {
+        if (!window.confirm("¿Aprobar esta revisión y liberarla para fabricación? Queda registrado quién y cuándo, y ya no se modifica.")) return;
+        await api(`incremental/recetas/${f.recetaliberar}/liberar`, { notas: envio.notas });
+        await cargarProyectoDatos();
+        return avisar("Receta liberada para fabricación.", "ok");
+      }
+      const materiales = Object.fromEntries(Object.entries(envio).filter(([k, v]) => k.startsWith("material_") && v).map(([k, v]) => [k.slice(9), Number(v)]));
+      const r = await api(`incremental/recetas/${f.recetapresupuestar}/presupuestar`, { presupuesto_id: Number(envio.presupuesto_id), horas: envio.horas, materiales });
+      await recargar(); await cargarProyectoDatos();
+      return avisar(`Agregado al presupuesto N.º ${envio.presupuesto_id} (mueble ${r.mueble_id}), vinculado a esta revisión.`, "ok");
+    } catch (x) { return avisar(x.message); }
+  }
+  const ruta = f.incrruta;
   if (!ruta) return;
   e.preventDefault();
   const envio = Object.fromEntries(new FormData(e.target));

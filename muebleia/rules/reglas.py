@@ -19,6 +19,7 @@ DEFINICIONES = {
     "espesor": (18, "mm", "caja", "Espesor de las placas de la caja", ("placa_caja", "espesor")),
     "fondo": (3, "mm", "caja", "Espesor del fondo", ("placa_fondo", "espesor")),
     "fondo_montaje": ("aplicado", "opción", "caja", "Montaje del fondo: aplicado por detrás, atornillado", None),
+    "union_caja": ("tornillos", "opción", "caja", "Unión de laterales con techo y piso", None),
     "descuento_estante": (20, "mm", "caja", "Retiro de estantes y divisiones respecto del frente de la caja", None),
     "juego_estante": (1, "mm", "caja", "Juego total del estante regulable entre laterales", None),
     "luz": (3, "mm", "puertas", "Luz entre frentes (puertas y cajones)", ("bisagra", "luz")),
@@ -47,7 +48,8 @@ DEFINICIONES = {
     "pandeo_estante": (900, "mm", "avisos", "Largo de estante desde el que se avisa que puede pandearse", None),
 }
 VALORES_TALLER = {k: d[0] for k, d in DEFINICIONES.items()}
-OPCIONES = {"fondo_montaje": ("aplicado",)}  # el desarme solo sabe armar el fondo aplicado
+# el desarme solo sabe armar el fondo aplicado y la caja atornillada (los tornillos de armado salen de las reglas)
+OPCIONES = {"fondo_montaje": ("aplicado",), "union_caja": ("tornillos",)}
 SELECCIONES = ("placa_caja", "placa_frente", "placa_fondo", "canto", "canto_frente", "bisagra", "corredera")
 # lista (no diccionario): el orden se conserva al pasar por JSON
 GRUPOS = [["caja", "Caja"], ["puertas", "Puertas"], ["cajones", "Cajones y bandejas"],

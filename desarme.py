@@ -37,7 +37,7 @@ def desarmar(lectura, e=18, prof=None, luz=3, retiro=0, fondo=3, reglas=None, he
     # los cuatro valores de siempre llegan como argumentos (pantalla de Planos o perfil): mandan sobre las reglas
     r = {**VALORES_TALLER, **(reglas or {}), "espesor": e, "luz": luz, "retiro": retiro, "fondo": fondo}
     herrajes = herrajes or {}
-    usadas = {"espesor", "fondo", "fondo_montaje"}
+    usadas = {"espesor", "fondo", "fondo_montaje", "union_caja"}
     piezas, lista_herrajes, avisos = [], [], list(lectura["avisos"])
 
     def R(clave):

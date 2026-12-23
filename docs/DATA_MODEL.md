@@ -21,6 +21,7 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | 4 | `m004_vistas` | Agrega a `vistas` lo leído de cada vista (tipo, rótulo, código, referencia, caja en puntos PDF, límites, escala, unidad), con lo leído inmutable, y crea `asociaciones_vistas` y `vistas_instancias`. |
 | 5 | `m005_hallazgos` | Agrega `paginas.version_motor`, `observaciones.vigente` y `vistas.vigente` (lo leído con un motor anterior queda guardado, no vigente), `vistas_instancias.hallazgo_id`, y crea `hallazgos` (con lo encontrado inmutable) y `hallazgos_vistas`. |
 | 6 | `m006_reglas_catalogos` | Agrega a `materiales` los datos de catálogo, crea `herrajes_modelos` y `reglas_constructivas` (versiones inmutables), pasa los perfiles constructivos a reglas, agrega `recetas_versiones.reglas_id` y `recetas.familia`. |
+| 7 | `m007_revisiones_receta` | Agrega a `recetas_versiones` la receta completa (`receta_json`, `hash_receta`), el motivo y la fecha del último cambio de estado; pasa los estados viejos a `borrador`; triggers de estado válido, de lo calculado inmutable, sin borrado y de liberada → solo reemplazada. Crea `aprobaciones` (solo se agregan filas). Agrega `muebles.receta_version_id` y `presupuestos.duplicado_de`. |
 
 ## Tablas
 
@@ -56,7 +57,8 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | `muebles_instancias` | FurnitureInstance | `fingerprint` (medidas redondeadas a 50 mm), estado, → `ambientes` |
 | `posibles_coincidencias` | (asociación pendiente) | puntaje con sus razones; las resuelve una persona |
 | `procesamientos` | processing_runs | versión del motor, resumen y errores. Un procesamiento que falla deshace todo lo que hizo y queda como `fallido`. |
-| `recetas_versiones` | RecipeRevision (preliminar) | `UNIQUE(instancia_id, version)`; por ahora solo el estado `borrador` (Fase 6). Desde la Fase 5: `reglas_id` (versión de reglas usada); `parametros_json` guarda las reglas usadas con valor, estado y origen, los ajustes del mueble y lo elegido; `despiece_json` guarda la lectura, la validación (BLOCKER/WARNING), las reglas usadas y los cambios respecto de la versión anterior. |
+| `aprobaciones` | Approval | Quién aprobó (`usuario`), cuándo (`aprobado`), qué revisión (`receta_version_id`) con el `hash_receta` exacto, y `notas`. Sin UPDATE ni DELETE. |
+| `recetas_versiones` | RecipeRevision | `UNIQUE(instancia_id, version)`. Estados (Fase 6): `borrador`, `en_revision`, `validada`, `liberada`, `reemplazada` (= DRAFT, NEEDS_REVIEW, VALIDATED, RELEASED_FOR_PRODUCTION, SUPERSEDED). `receta_json` es el snapshot de la receta completa (ver ARCHITECTURE D11) y `hash_receta` su SHA-256; solo cambian `estado`, `estado_motivo` y `estado_cambiado`. Desde la Fase 5: `reglas_id` (versión de reglas usada); `parametros_json` guarda las reglas usadas con valor, estado y origen, los ajustes del mueble y lo elegido; `despiece_json` guarda la lectura, la validación (BLOCKER/WARNING), las reglas usadas y los cambios respecto de la versión anterior. |
 | `perfiles_constructivos` | (reemplazada) | Se conserva. La migración 006 copió cada fila como versión de `reglas_constructivas`; ya no se escribe. |
 | `reglas_constructivas` | ConstructionRuleSet | Una versión por guardado, del taller (`proyecto_id` NULL) o de un proyecto. `valores_json` (lo cargado), `confirmadas_json` (valores habituales confirmados sin cambiarlos), `selecciones_json` (placa de caja, de frentes y de fondo, cantos, bisagra, corredera), `motivo`. **No se modifica ni se borra** (triggers). |
 | `herrajes_modelos` | catálogo de herrajes (§10) | tipo (bisagra, corredera, otro), fabricante, modelo, material de precio, ficha, `parametros_json` (datos de la ficha), accesorios, `estado` (sin_confirmar o confirmado), `origen` (usuario o importado), `activo`, `reemplaza_id`. La ficha no se modifica: se carga una versión nueva. |
@@ -94,11 +96,13 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | `vista_corregida`, `vista_confirmada` | al corregir el tipo o el código de una vista, o al confirmar lo leído |
 | `asociacion_confirmada`, `asociacion_rechazada` | al decidir si dos vistas son del mismo mueble (incluye el motivo y los vínculos nuevos) |
 | `hallazgo_resuelto` | al revisar un hallazgo de la bandeja: estado y motivo antes; decisión, mueble, puntaje y factores después |
+| `receta_validada`, `receta_en_revision` | al validar una revisión: estado antes y después, bloqueos, si se revisaron las medidas, hash |
+| `receta_liberada` | al aprobar y liberar: aprobación, hash y notas |
+| `receta_presupuestada` | al agregar una revisión a un presupuesto: presupuesto, mueble, revisión y estado |
 | `instancia_modificada` | al aceptar que un mueble cambió de medidas en una versión nueva: medidas antes y después |
 
 Un cambio que no cambia nada (asignar el mismo ambiente, poner el mismo estado) no registra evento.
 
 ## Pendiente (ver IMPLEMENTATION_PLAN.md)
 
-- Fase 6: componentes, piezas, aprobaciones y estados de receta.
 - Fase 5: catálogo de herrajes y reglas constructivas versionadas.

@@ -1,6 +1,40 @@
 # CHANGELOG
 
-## [Sin publicar] — rama `muebleia/fase-5`
+## [Sin publicar] — rama `muebleia/fase-6`
+
+### Fase 6 — Recetas, validación y aprobación
+- **`muebleia/recipes/receta.py`:** receta completa de cada revisión (§11):
+  - piezas con código único, material, espesor con su origen, veta, cantos y mecanizados;
+  - placas en m², cantos en metros, herrajes con modelo, armado con dependencias y controles;
+  - conflictos, advertencias y preguntas.
+
+  Se guarda como snapshot inmutable con su hash. No inventa materiales: lo que falta es BLOCKER.
+- **`muebleia/recipes/estados.py`:** estados de §9 (borrador, en revisión, validada, liberada, reemplazada) y
+  qué hace falta para pasar de uno a otro.
+- **Validar y aprobar (§16):**
+  - no se valida con BLOCKER ni sin que una persona revise las medidas exteriores;
+  - aprobar deja registro en `aprobaciones` (quién, cuándo, hash, notas) y libera;
+  - liberar una revisión nueva reemplaza a las anteriores;
+  - una liberada no se modifica (trigger).
+- **Exportar:** JSON versionado; solo una liberada es orden de fabricación.
+- **Presupuesto (§18):** una revisión se agrega a un presupuesto en borrador y queda vinculada
+  (`muebles.receta_version_id`). Un presupuesto aprobado ya no cambia de estado (auditoría #13) y se
+  duplica con "Duplicar presupuesto".
+- **Recetas de la biblioteca:** quedan para presupuestar, con un aviso: sus descuentos no están confirmados y
+  no son recetas de fabricación.
+- **Migración 007:** `receta_json`, `hash_receta` y estados en `recetas_versiones`, tabla `aprobaciones`,
+  `muebles.receta_version_id`, `presupuestos.duplicado_de`.
+- **Regla nueva `union_caja`** (tornillos, sin confirmar), para el paso de armado de la caja.
+- **API nueva:**
+  - `GET /api/incremental/recetas/<id>`;
+  - `POST /api/incremental/recetas/<id>/validar`, `.../liberar`, `.../presupuestar`;
+  - `GET /api/incremental/recetas/<id>/exportar`;
+  - `POST /api/presupuestos/<id>/duplicar`.
+- **Interfaz:** revisiones con su estado, vista de la receta, Validar, Aprobar y liberar, Exportar JSON,
+  Agregar al presupuesto. Capturas en `docs/capturas/fase6-receta.png` y `docs/capturas/fase6-presupuesto.png`.
+- **Pruebas:** 20 nuevas.
+
+## Fase 5 — rama `muebleia/fase-5`
 
 ### Fase 5 — Reglas constructivas y catálogos
 - **`muebleia/rules/reglas.py`:** los 25 valores fijos de `desarme.py` son reglas con valor, unidad, estado

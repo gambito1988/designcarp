@@ -264,7 +264,8 @@ const VISTAS = {
     const r = datos.recetas.find((x) => x.id === receta);
     if (r) return vistaReceta(r);
     const base = { espesor: 180, zocalo: 100, luz: 30, puertas: 2, estantes: 1, cajones: 0 };
-    return `<p class="linea">${boton("biblioteca", 1, "Cargar biblioteca de muebles frecuentes")}${boton("ejemplo", 1, "Cargar ejemplo de placard")}</p>` +
+    return `<p class="suave">Estas recetas sirven para presupuestar rápido: sus descuentos (espesores, luces, holguras) son valores habituales sin confirmar y no son recetas de fabricación. La receta de fabricación de un mueble se arma, valida y libera en Proyectos.</p>
+      <p class="linea">${boton("biblioteca", 1, "Cargar biblioteca de muebles frecuentes")}${boton("ejemplo", 1, "Cargar ejemplo de placard")}</p>` +
       formulario("recetas", campo("nombre", "Nombre de la receta") + camposMedidas(base) + campo("horas", "Horas por unidad", "0"), "Crear receta") +
       tabla(["Receta", "Medidas (mm)", "Líneas", ""], datos.recetas.map((x) =>
         `<tr><td>${esc(x.nombre)}</td><td>${x.ancho} × ${x.alto} × ${x.prof}</td><td>${x.lineas.length}</td><td>${boton("receta", x.id, "Abrir")} ${boton("duplicar", x.id, "Duplicar")}</td></tr>`), "Sin recetas.");
@@ -310,8 +311,11 @@ function editor(p) {
   return `<div class="editor"><div class="izq">${p.estado === "borrador" ? formAjustes(p) + formMueble(p) : ""}${listaMuebles(p)}${renglones(p)}${altas}</div><aside>
     <span class="suave">Total final</span><span class="precio">${pesos(t.total)}</span>
     <dl>${resumen.map(([n, v]) => `<dt>${n}</dt><dd>${pesos(v)}</dd>`).join("")}</dl>
-    <label>Estado<select id="estado">${["borrador", "enviado", "aprobado", "rechazado", "vencido"].map((e) =>
+    <label>Estado<select id="estado" ${p.estado === "aprobado" ? "disabled" : ""}>${["borrador", "enviado", "aprobado", "rechazado", "vencido"].map((e) =>
       `<option ${e === p.estado ? "selected" : ""}>${e}</option>`).join("")}</select></label>
+    ${p.estado === "aprobado" ? `<p class="suave">Aprobado: ya no cambia. Para otra versión, duplicalo.</p>` : ""}
+    ${p.duplicado_de ? `<p class="suave">Copia del presupuesto N.º ${p.duplicado_de}.</p>` : ""}
+    <p><button data-duplicarpresupuesto="${p.id}">Duplicar presupuesto</button></p>
     <p><button data-hoja="1">Vista del cliente</button></p>
     <p><button data-cortes="1">Plano de cortes</button></p>
     <p><button data-excel="1">Exportar a Excel</button></p></aside></div>`;
@@ -413,6 +417,13 @@ document.addEventListener("click", async (e) => {
   }
   if (d.excel) return bajarExcel();
   if (d.cortes) return verCortes();
+  if (d.duplicarpresupuesto) {
+    try {
+      const r = await api(`presupuestos/${d.duplicarpresupuesto}/duplicar`, {});
+      abierto = r.id; hoja = false; await recargar();
+      return avisar(`Copia creada en borrador: presupuesto N.º ${r.id}.`, "ok");
+    } catch (x) { return avisar(x.message); }
+  }
   if (d.cota) return usarCota(Number(d.cota));
   if (d.analizar) return analizarPlanos(d.analizar === "todos" ? datos.planos.map((x) => x.id)
     : [...document.querySelectorAll("[data-elegido]:checked")].map((x) => Number(x.dataset.elegido)));

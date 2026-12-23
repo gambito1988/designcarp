@@ -61,16 +61,25 @@ E es un valor de la receta: si cambiás el material por otro espesor, cambiá ta
 El botón "Cargar biblioteca" agrega muebles frecuentes (`biblioteca.py`) con materiales sin precio
 y horas en cero. Los descuentos son valores iniciales: revisarlos en el taller. BIS(alto) calcula bisagras.
 Las placas se cobran por superficie usada más el desperdicio configurado (no por placa entera).
+Estas recetas sirven para presupuestar: no son recetas de fabricación.
+
+## Recetas de fabricación (Proyectos)
+
+Cada despiece de un mueble de un proyecto es una revisión de su receta, con piezas codificadas, materiales,
+cantos, herrajes, armado y controles. Estados: borrador → en revisión → validada → liberada para fabricación
+(las anteriores quedan reemplazadas). Para validar no puede haber bloqueos y hay que tildar que se revisaron
+las medidas exteriores contra el plano. Liberar pide una aprobación que queda registrada. Solo una receta
+liberada se exporta como orden de fabricación. Una revisión se puede agregar a un presupuesto en borrador.
 
 ## Incluido
 
 Recetas de muebles con fórmulas y despiece, mano de obra por hora, ganancia e IVA por presupuesto,
 clientes, materiales con fecha de precio, presupuestos con estados, cálculo de costo y precio,
-vista para imprimir y copia diaria de la base en `copias/`.
+presupuesto aprobado bloqueado (se duplica para cambiarlo), vista para imprimir y copia diaria de la base en `copias/`.
 
 ## Pendiente
 
-Desarme de vistas sin interior (cocinas, baños), optimización de corte, vista 3D, duplicar y versionar presupuestos, editar o borrar clientes,
+Desarme de vistas sin interior (cocinas, baños), optimización de corte, vista 3D, editar o borrar clientes,
 copia de seguridad fuera del disco.
 
 La vista del cliente no es una factura. Confirmar con un contador los datos legales y el IVA.

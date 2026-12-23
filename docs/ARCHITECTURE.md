@@ -124,7 +124,8 @@ presupuestos). Se exportan e importan en JSON; importar solo agrega.
 
 **Pendiente:**
 - Las recetas de `biblioteca.py` (presupuestos) siguen con descuentos escritos en sus fórmulas (26, P−20,
-  P−80). Pasan al motor de reglas en la Fase 6, cuando las recetas generen despieces para fabricar.
+  P−80). Decisión de la Fase 6: quedan como recetas **para presupuestar**, con un aviso en la sección
+  Recetas. La receta de fabricación sale de un mueble de un proyecto (D11), con el motor de reglas.
 - El montaje del fondo solo admite "aplicado": `desarme.py` no sabe armar un fondo embutido.
 
 ### D7. OCR intercambiable (implementado en la Fase 2; decidido por el usuario)
@@ -253,3 +254,53 @@ aceptar un MODIFIED se registra `instancia_modificada` con las medidas antes y d
   distingue es la ubicación escrita en la hoja.
 - La huella de página todavía usa un render (auditoría #5).
 
+### D11. Revisiones de receta, validación y aprobación (Fase 6)
+**Qué es una revisión:** cada fila de `recetas_versiones` es una revisión de la receta de un mueble
+(RecipeRevision). Al crearla se calcula la **receta completa** (`muebleia/recipes/receta.py`, función pura) y
+se guarda como snapshot en `receta_json` con su hash SHA-256:
+- identificación (mueble, código, proyecto, ambiente, revisión) y origen (documento, versión, página, hash);
+- medidas exteriores (VECTOR_DERIVED, sin revisar) y jerarquía mueble → módulo → pieza;
+- piezas con código único `{mueble}-{módulo}-{nn}`, material, espesor con su origen, veta, cantos (lados,
+  material, metros), mecanizados, fórmula, reglas y evidencia;
+- placas (m²), cantos (metros), herrajes con modelo y material, pasos de armado con dependencias, controles;
+- conflictos (BLOCKER), advertencias y preguntas (WARNING).
+
+No completa nada que falte: sin placa elegida la pieza queda sin material (BLOCKER); una placa con veta
+pregunta la dirección; una pieza que no entra en la placa (ni girada, si no tiene veta) es BLOCKER.
+
+**Estados (§9)**, en castellano en la base:
+
+| Base | Especificación |
+|---|---|
+| `borrador` | DRAFT |
+| `en_revision` | NEEDS_REVIEW |
+| `validada` | VALIDATED |
+| `liberada` | RELEASED_FOR_PRODUCTION |
+| `reemplazada` | SUPERSEDED |
+
+**Transiciones** (`muebleia/recipes/estados.py`):
+- **Validar:** solo la revisión vigente (la última), en borrador o en revisión. Pasa a validada si no hay
+  ningún BLOCKER (conflictos de la receta, hallazgos sin resolver en la bandeja, reglas sin confirmar) y una
+  persona tildó que revisó las medidas exteriores contra el plano; si no, queda en revisión con la lista.
+- **Aprobar y liberar:** solo una validada y vigente. Se vuelve a comprobar que no haya BLOCKER (por ejemplo,
+  un plano nuevo que la contradiga). Queda una fila en `aprobaciones` con quién, cuándo, el hash exacto y
+  las notas. Las revisiones anteriores del mismo mueble pasan a reemplazadas.
+- **Cambios:** recalcular crea otra revisión en borrador (si el hash no cambió, no crea nada). La liberada
+  sigue vigente para fabricar hasta que se libere la nueva.
+
+**Inmutabilidad (triggers de m007):** lo calculado de una revisión no se modifica; solo cambian el estado y
+su motivo. Una liberada o reemplazada solo puede pasar a reemplazada. Ninguna revisión se borra. Las
+aprobaciones solo se agregan.
+
+**Exportar (§18):** JSON `muebleia-receta` v1 con el snapshot, el estado y la aprobación. Solo una liberada
+lleva `orden_de_fabricacion: true`; las demás llevan el aviso "NO ES UNA ORDEN DE FABRICACIÓN". El Excel y
+el PDF de fabricación quedan para la Fase 9.
+
+**Presupuesto:** una revisión se agrega a un presupuesto en borrador con sus placas y cantos. Los herrajes
+usan el material vinculado a su modelo, o el que se elija en ese momento. `muebles.receta_version_id` la
+vincula. Un presupuesto aprobado no cambia de estado; se duplica (`presupuestos.duplicado_de`).
+
+**Límites:**
+- La revisión de "campos críticos" cubre las medidas exteriores. El editor de la Fase 7 permitirá revisar
+  campo por campo.
+- Hay un solo usuario (`local`): la aprobación registra ese usuario.

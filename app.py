@@ -281,12 +281,32 @@ def quitar(iid):
 
 @app.post("/api/presupuestos/<int:pid>/estado")
 def estado(pid):
-    fila("SELECT id FROM presupuestos WHERE id=?", pid)
+    p = fila("SELECT id, estado FROM presupuestos WHERE id=?", pid)
     nuevo = cuerpo().get("estado")
     if nuevo not in ESTADOS:
         raise Error("Estado no válido.")
+    if p["estado"] == "aprobado" and nuevo != "aprobado":
+        # auditoría #13: lo aprobado por el cliente no se reabre; para cambiarlo se trabaja sobre una copia
+        raise Error("Un presupuesto aprobado no cambia de estado: duplicalo para hacer otra versión.")
     db().execute("UPDATE presupuestos SET estado=? WHERE id=?", (nuevo, pid))
     return guardar({})
+
+
+@app.post("/api/presupuestos/<int:pid>/duplicar")
+def duplicar(pid):
+    """Copia en borrador, con fecha de hoy, de un presupuesto con sus renglones y muebles (auditoría #13).
+    Conserva los valores congelados del original (márgenes, valor hora); duplicado_de apunta al original."""
+    p = fila("SELECT * FROM presupuestos WHERE id=?", pid)
+    campos = {k: v for k, v in p.items() if k not in ("id", "estado", "fecha", "duplicado_de")}
+    nuevo = insertar("presupuestos", **campos, estado="borrador", fecha=date.today().isoformat(), duplicado_de=pid)
+    muebles = {}
+    for m in filas("SELECT * FROM muebles WHERE presupuesto_id=? ORDER BY id", pid):
+        muebles[m["id"]] = insertar("muebles", **{k: v for k, v in m.items() if k not in ("id", "presupuesto_id")},
+                                    presupuesto_id=nuevo)
+    for i in filas("SELECT * FROM items WHERE presupuesto_id=? ORDER BY id", pid):
+        insertar("items", **{k: v for k, v in i.items() if k not in ("id", "presupuesto_id", "mueble_id")},
+                 presupuesto_id=nuevo, mueble_id=muebles.get(i["mueble_id"]))
+    return guardar({"id": nuevo})
 
 
 def plano_de_cortes(p):
