@@ -22,12 +22,12 @@ from db import Error, actualizar, config, db, fila, filas, insertar, numero, tex
 from detector import analizar
 from muebleia import eventos, ocr
 from muebleia.pdf import pagina as lectura_pdf
-from muebleia.recognition import asociar
+from muebleia.recognition import asociar, identidad
 from muebleia.recognition import vistas as reconocer_vistas
 from planos import CANDADO, CARPETA, borrar_archivos, cotas, guardar_archivos, pagina_de, preparar, texto_de
 
 rutas = Blueprint("incremental", __name__, url_prefix="/api/incremental")
-VERSION_MOTOR = "1.2.0"  # 1.1.0: lectura de página (Fase 2); 1.2.0: vistas y asociación entre vistas (Fase 3)
+VERSION_MOTOR = "1.3.0"  # 1.1.0: lectura de página (Fase 2); 1.2.0: vistas (Fase 3); 1.3.0: hallazgos (Fase 4)
 # Perfil constructivo por defecto cuando el proyecto no tiene uno propio (ver perfil_de()).
 # espesor/luz/retiro en mm; fondo en décimas de mm (el mismo /10 que ya usa desarme.ver()).
 PERFIL_DEFAULT = {"espesor": 18, "luz": 3, "retiro": 0, "fondo": 30}
@@ -153,19 +153,20 @@ def heredar_analisis(pagina_id, pagina_anterior_id, procesamiento_id, mapa_vista
     anterior = fila("SELECT * FROM paginas WHERE id=?", pagina_anterior_id)
     actualizar("paginas", pagina_id, **{k: anterior[k] for k in COLUMNAS_LECTURA})
     vistas = {}
-    for vista in filas("SELECT * FROM vistas WHERE pagina_id=? ORDER BY id", pagina_anterior_id):
+    for vista in filas("SELECT * FROM vistas WHERE pagina_id=? AND vigente=1 ORDER BY id", pagina_anterior_id):
         # la vista se copia entera, con su corrección y su estado de revisión
         vistas[vista["id"]] = insertar(
             "vistas", **{k: vista[k] for k in vista if k not in ("id", "pagina_id", "creado")},
             pagina_id=pagina_id, creado=datetime.now().isoformat())
         for v in filas("SELECT * FROM vistas_instancias WHERE vista_id=? ORDER BY id", vista["id"]):
             insertar("vistas_instancias", instancia_id=v["instancia_id"], vista_id=vistas[vista["id"]],
-                     relacion=v["relacion"], asociacion_id=None, estado_revision=v["estado_revision"],
-                     creado=datetime.now().isoformat())
+                     relacion=v["relacion"], asociacion_id=None, hallazgo_id=v["hallazgo_id"],
+                     estado_revision=v["estado_revision"], creado=datetime.now().isoformat())
     if mapa_vistas is not None:
         mapa_vistas.update(vistas)
     cantidad = 0
-    for observacion in filas("SELECT * FROM observaciones WHERE pagina_id=? ORDER BY id", pagina_anterior_id):
+    for observacion in filas("SELECT * FROM observaciones WHERE pagina_id=? AND vigente=1 ORDER BY id",
+                             pagina_anterior_id):
         oid = insertar(
             "observaciones", pagina_id=pagina_id, vista_id=vistas.get(observacion["vista_id"]),
             instancia_id=observacion["instancia_id"], tipo=observacion["tipo"],
@@ -188,24 +189,41 @@ def heredar_analisis(pagina_id, pagina_anterior_id, procesamiento_id, mapa_vista
     return cantidad
 
 
-def clasificar_paginas(documento_id):
-    """numero -> nueva|igual|modificada|eliminada, comparando con el documento que reemplaza (si hay)."""
+def emparejar_paginas(documento_id):
+    """numero -> (estado, id de la página anterior), comparando por CONTENIDO y no por número (§8.3).
+
+    Contra el documento que este reemplaza (si hay): una página con la misma huella que una anterior es
+    'igual' aunque haya cambiado de lugar (páginas reordenadas); una sin par con el mismo número que una
+    anterior sin par es 'modificada'; el resto es 'nueva'. Las anteriores sin par quedan en
+    eliminadas (lista de números de la versión anterior)."""
     d = fila("SELECT * FROM documentos WHERE id=?", documento_id)
-    actuales = {p["numero"]: p for p in filas("SELECT * FROM paginas WHERE documento_id=?", documento_id)}
-    anterior_id = d["reemplaza_documento_id"]
-    anteriores = ({p["numero"]: p for p in filas("SELECT * FROM paginas WHERE documento_id=?", anterior_id)}
-                  if anterior_id else {})
-    clasificacion = {}
-    for n, p in actuales.items():
-        if n not in anteriores:
-            clasificacion[n] = "nueva"
-        elif p["hash_contenido"] == anteriores[n]["hash_contenido"]:
-            clasificacion[n] = "igual"
-        else:
-            clasificacion[n] = "modificada"
-    for n in anteriores:
-        if n not in actuales:
-            clasificacion[n] = "eliminada"
+    actuales = filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id)
+    anteriores = (filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", d["reemplaza_documento_id"])
+                  if d["reemplaza_documento_id"] else [])
+    por_huella = {}
+    for a in anteriores:
+        por_huella.setdefault(a["hash_contenido"], []).append(a)
+    usadas, pares = set(), {}
+    for p in actuales:
+        libres = [a for a in por_huella.get(p["hash_contenido"], []) if a["id"] not in usadas]
+        if libres:
+            a = min(libres, key=lambda a: abs(a["numero"] - p["numero"]))  # a igualdad, la del mismo número
+            usadas.add(a["id"])
+            pares[p["numero"]] = ("igual", a["id"])
+    sin_par = {a["numero"]: a for a in anteriores if a["id"] not in usadas}
+    for p in actuales:
+        if p["numero"] not in pares:
+            a = sin_par.pop(p["numero"], None)
+            pares[p["numero"]] = ("modificada", a["id"]) if a else ("nueva", None)
+    return pares, sorted(sin_par)
+
+
+def clasificar_paginas(documento_id):
+    """numero -> nueva|igual|modificada|eliminada (ver emparejar_paginas)."""
+    pares, eliminadas = emparejar_paginas(documento_id)
+    clasificacion = {n: estado for n, (estado, _) in pares.items()}
+    for n in eliminadas:
+        clasificacion.setdefault(n, "eliminada")
     return clasificacion
 
 
@@ -231,15 +249,27 @@ def _instancia_de(proyecto_id, tipo, ambiente, ancho=None, alto=None, prof=None,
                     estado="borrador", creado=ahora, actualizado=ahora)
 
 
+def ambiente_de_instancia(instancia_id):
+    """El ambiente (categoría que lee el detector) de las páginas donde aparece el mueble.
+
+    Las observaciones de ambiente son de la página, no de un mueble (instancia_id vacío): por eso antes de
+    la Fase 4 el criterio "mismo ambiente" del puntaje nunca sumaba (auditoría #20)."""
+    r = filas("""SELECT o.valor_json FROM observaciones o WHERE o.tipo='ambiente' AND o.vigente=1 AND o.pagina_id IN (
+                     SELECT pagina_id FROM observaciones WHERE instancia_id=? AND vigente=1
+                     UNION SELECT v.pagina_id FROM vistas_instancias vi JOIN vistas v ON v.id=vi.vista_id
+                           WHERE vi.instancia_id=? AND vi.estado_revision<>'rechazada' AND v.vigente=1)
+                 ORDER BY o.id LIMIT 1""", instancia_id, instancia_id)
+    return json.loads(r[0]["valor_json"]) if r else None
+
+
 def _atributos(instancia_id):
-    """Junta ambiente/tipo/medidas de las observaciones ya vinculadas a esta instancia."""
-    ambiente = tipo_mueble = None
+    """Junta ambiente/tipo/medidas de las observaciones vigentes vinculadas a esta instancia."""
+    ambiente = ambiente_de_instancia(instancia_id)
+    tipo_mueble = None
     dims = {}
-    for o in filas("SELECT tipo, valor_json FROM observaciones WHERE instancia_id=?", instancia_id):
+    for o in filas("SELECT tipo, valor_json FROM observaciones WHERE instancia_id=? AND vigente=1", instancia_id):
         v = json.loads(o["valor_json"])
-        if o["tipo"] == "ambiente":
-            ambiente = v
-        elif o["tipo"] == "mueble_detectado" and not tipo_mueble:
+        if o["tipo"] == "mueble_detectado" and not tipo_mueble:
             tipo_mueble = v.get("tipo")
         elif o["tipo"] == "cuerpo_geometria":
             dims.setdefault("ancho", v.get("ancho"))
@@ -276,8 +306,9 @@ def _puntuar(a, b, pesos):
     return max(puntaje, 0), razones
 
 
-def generar_candidatos(instancia_id):
+def generar_candidatos(instancia_id, confirmar=True):
     """Propone coincidencias dentro del mismo proyecto; queda pendiente de revisión humana.
+    confirmar=False: no hace commit (dentro de procesar_documento, que es una sola transacción).
 
     El puntaje mínimo y los pesos de cada criterio salen de _pesos() (tabla 'config'): se
     pueden ajustar sin tocar código, y cada corrida usa los valores vigentes en ese momento."""
@@ -298,7 +329,8 @@ def generar_candidatos(instancia_id):
                                     instancia_existente_id=otra["id"], puntaje=puntaje,
                                     razones_json=json.dumps(razones), estado_revision="pendiente",
                                     creado=datetime.now().isoformat()))
-    db().commit()
+    if confirmar:
+        db().commit()
     return creadas
 
 
@@ -318,13 +350,24 @@ def _fusionar(nueva_id, existente_id):
 
 def _origen_geometria(instancia_id):
     """(plano_id, número de página) de donde salió esta instancia, si vino de geometria.leer()."""
-    obs = filas("""SELECT pagina_id FROM observaciones WHERE instancia_id=? AND tipo='cuerpo_geometria'
+    obs = filas("""SELECT pagina_id FROM observaciones WHERE instancia_id=? AND tipo='cuerpo_geometria' AND vigente=1
                   ORDER BY id LIMIT 1""", instancia_id)
     if not obs:
         return None
     pagina = fila("SELECT * FROM paginas WHERE id=?", obs[0]["pagina_id"])
     documento = fila("SELECT * FROM documentos WHERE id=?", pagina["documento_id"])
     return documento["plano_id_legacy"], pagina["numero"]
+
+
+def bloqueos_de(instancia_id):
+    """Hallazgos pendientes que impiden generar el despiece de un mueble: un conflicto (fuentes que se
+    contradicen) o un cambio de medidas que nadie revisó todavía (BLOCKER)."""
+    return [{"nivel": "BLOCKER", "hallazgo_id": h["id"], "estado": h["estado"],
+             "texto": ("hay un conflicto sin resolver" if h["estado"] == "CONFLICT" else
+                       "hay un cambio de medidas sin revisar") + f" ({h['motivo']})"}
+            for h in filas("""SELECT * FROM hallazgos WHERE estado_revision='pendiente'
+                              AND estado IN ('CONFLICT','MODIFIED') AND (instancia_id=? OR instancia_existente_id=?)
+                              ORDER BY id""", instancia_id, instancia_id)]
 
 
 def perfil_de(proyecto_id):
@@ -343,6 +386,10 @@ def confirmar_instancia(instancia_id, opciones=None):
 
     Nunca pisa una versión anterior: cada llamada agrega una fila nueva en 'recetas_versiones'
     (version = siguiente), así que el historial de despieces de esta instancia queda completo."""
+    bloqueos = bloqueos_de(instancia_id)
+    if bloqueos:
+        raise Error("No se puede generar el despiece: " + "; ".join(b["texto"] for b in bloqueos)
+                    + ". Resolvelo en la bandeja de revisión.")
     origen = _origen_geometria(instancia_id)
     if not origen:
         raise Error("Esta instancia no viene de un cuerpo reconocido por geometría (dibujo vectorial): "
@@ -369,24 +416,8 @@ def confirmar_instancia(instancia_id, opciones=None):
     return {"id": vid, "version": siguiente}
 
 
-def _vincular_instancia(proyecto_id, observacion, ambiente, resumen):
-    """Si la observación describe un mueble, crea su instancia y busca posibles coincidencias."""
-    if observacion["tipo"] == "mueble_detectado":
-        iid = _instancia_de(proyecto_id, observacion["valor"]["tipo"], ambiente,
-                            nombre=observacion["valor"]["tipo"])
-    elif observacion["tipo"] == "cuerpo_geometria":
-        iid = _instancia_de(proyecto_id, observacion["valor"]["nombre"], ambiente,
-                            observacion["valor"].get("ancho"), observacion["valor"].get("alto"),
-                            nombre=observacion["valor"]["nombre"])
-    else:
-        return None
-    resumen["instancias_nuevas"] += 1
-    resumen["candidatos"] += len(generar_candidatos(iid))
-    return iid
-
-
 COLUMNAS_LECTURA = ("tipo_contenido", "ancho_pt", "alto_pt", "transformacion_json", "metricas_json", "ocr_json",
-                    "texto_ocr")
+                    "texto_ocr", "version_motor")
 
 
 def _guardar_vistas(pagina_id, analisis, con_geometria=False):
@@ -437,95 +468,451 @@ def _guardar_observacion(o, pagina_id, documento_id, vista_id, instancia_id, pro
                    creado=datetime.now().isoformat())
     for m in o.get("medidas", []):
         insertar("medidas", observacion_id=oid, evidencia_id=eid, creado=datetime.now().isoformat(), **m)
-    return len(o.get("medidas", []))
+    return oid
+
+
+def _archivar_lectura(pagina_id):
+    """Antes de releer una página: lo leído antes queda como historia (vigente=0), no se borra."""
+    db().execute("UPDATE observaciones SET vigente=0 WHERE pagina_id=?", (pagina_id,))
+    db().execute("UPDATE vistas SET vigente=0 WHERE pagina_id=?", (pagina_id,))
+    db().execute("""UPDATE asociaciones_vistas SET estado_revision='obsoleta' WHERE estado_revision='pendiente'
+                    AND (vista_a_id IN (SELECT id FROM vistas WHERE pagina_id=?)
+                         OR vista_b_id IN (SELECT id FROM vistas WHERE pagina_id=?))""", (pagina_id, pagina_id))
 
 
 def procesar_documento(documento_id):
-    """Idempotente: una página ya procesada, o igual a su versión anterior, no vuelve a analizarse."""
+    """Lee las páginas nuevas, modificadas o leídas con otra versión del motor, y reconcilia los muebles.
+
+    Idempotente: una página ya leída con esta versión, o igual (por contenido) a una de la versión anterior
+    del plano, no vuelve a analizarse ni crea muebles. Todo el reconocimiento es una sola transacción: si algo
+    inesperado falla, no queda nada a medias (solo el registro del procesamiento fallido)."""
     d = fila("SELECT * FROM documentos WHERE id=?", documento_id)
     plano = fila("SELECT * FROM planos WHERE id=?", d["plano_id_legacy"])
     extraer_paginas(documento_id)
-    clasificacion = clasificar_paginas(documento_id)
+    try:
+        return _procesar(d, plano)
+    except Exception as e:
+        db().rollback()
+        insertar("procesamientos", documento_id=documento_id, version_motor=VERSION_MOTOR,
+                 iniciado=datetime.now().isoformat(), finalizado=datetime.now().isoformat(), resumen_json="{}",
+                 errores_json=json.dumps([{"pagina": None, "error": str(e)}]), estado="fallido")
+        db().commit()
+        raise
+
+
+def _procesar(d, plano):
+    documento_id = d["id"]
+    pares, _ = emparejar_paginas(documento_id)
     motor_ocr = ocr.motor(config().get("ocr_motor", "auto"))
     proc_id = insertar("procesamientos", documento_id=documento_id, version_motor=VERSION_MOTOR,
                        iniciado=datetime.now().isoformat(), finalizado=None, resumen_json="{}", errores_json="[]",
                        estado="en_curso")
-    db().commit()
-    resumen = {"paginas_nuevas": 0, "paginas_modificadas": 0, "paginas_sin_cambios": 0,
+    resumen = {"paginas_nuevas": 0, "paginas_modificadas": 0, "paginas_sin_cambios": 0, "paginas_releidas": 0,
                "observaciones": 0, "observaciones_heredadas": 0, "instancias_nuevas": 0, "candidatos": 0,
                "medidas": 0, "paginas_por_tipo": {}, "paginas_sin_ocr": 0, "paginas_con_ocr": 0,
-               "vistas": 0, "asociaciones": 0,
-               "ocr": motor_ocr.estado()}
-    errores, mapa_vistas = [], {}
+               "vistas": 0, "asociaciones": 0, "hallazgos": {}, "ocr": motor_ocr.estado()}
+    errores, mapa_vistas, leidas = [], {}, []
     for p in filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id):
+        estado, anterior_id = pares.get(p["numero"], ("nueva", None))
         ya_procesada = p["estado_procesamiento"] == "procesada"
-        estado = clasificacion.get(p["numero"], "nueva")
-        if ya_procesada or estado == "igual":
+        if ya_procesada and p["version_motor"] == VERSION_MOTOR:
             resumen["paginas_sin_cambios"] += 1
-            if not ya_procesada:  # página igual: conserva su análisis y no se vuelve a reconocer
-                anterior_id = d["reemplaza_documento_id"]
-                pagina_anterior = fila("SELECT id FROM paginas WHERE documento_id=? AND numero=?", anterior_id, p["numero"])
-                resumen["observaciones_heredadas"] += heredar_analisis(p["id"], pagina_anterior["id"], proc_id,
-                                                                       mapa_vistas)
-                actualizar("paginas", p["id"], estado_procesamiento="procesada", procesado=datetime.now().isoformat())
             continue
-        resumen["paginas_nuevas" if estado == "nueva" else "paginas_modificadas"] += 1
+        if not ya_procesada and estado == "igual":
+            anterior = fila("SELECT * FROM paginas WHERE id=?", anterior_id)
+            if anterior["estado_procesamiento"] == "procesada" and anterior["version_motor"] == VERSION_MOTOR:
+                # igual a una página de la versión anterior (aunque haya cambiado de lugar): hereda su lectura,
+                # sus vistas y sus muebles; no se vuelve a reconocer
+                resumen["paginas_sin_cambios"] += 1
+                resumen["observaciones_heredadas"] += heredar_analisis(p["id"], anterior_id, proc_id, mapa_vistas)
+                actualizar("paginas", p["id"], estado_procesamiento="procesada", procesado=datetime.now().isoformat())
+                continue
+        if ya_procesada:  # leída con otra versión del motor (auditoría #22)
+            _archivar_lectura(p["id"])
+            resumen["paginas_releidas"] += 1
+        else:
+            resumen["paginas_nuevas" if estado == "nueva" else "paginas_modificadas"] += 1
         try:
-            def leer(pg):
-                try:
-                    return texto_de(pg), lectura_pdf.analizar_pagina(pg, motor_ocr)
-                except Error:
-                    raise
-                except Exception as e:  # PDF con una estructura que PDFium no puede recorrer
-                    raise Error(f"No se pudo leer la página: {e}")
-            texto_digital, analisis = pagina_de(plano["id"], p["numero"], leer)
-            # el detector de muebles lee el texto digital (igual que antes) y, si hubo OCR, también ese texto
-            resultado_det = analizar(texto_digital + ("\n" + analisis["texto_ocr"] if analisis["texto_ocr"] else ""))
-            cotas_pag = pagina_de(plano["id"], p["numero"], cotas)  # geometria.leer sigue usando planos.cotas()
-            try:
-                with CANDADO:
-                    lectura_geom = geometria.leer(CARPETA / plano["archivo"], p["numero"], cotas_pag)
-            except Exception:  # la mayoría de páginas no cumplen el mínimo que exige geometria.leer
-                lectura_geom = None
-            actualizar("paginas", p["id"], tipo_contenido=analisis["tipo_contenido"],
-                       ancho_pt=analisis["tamano_pt"][0], alto_pt=analisis["tamano_pt"][1],
-                       transformacion_json=json.dumps(analisis["transformacion"]),
-                       metricas_json=json.dumps(analisis["metricas"]), ocr_json=json.dumps(analisis["ocr"]),
-                       texto_ocr=analisis["texto_ocr"])
-            tipos = resumen["paginas_por_tipo"]
-            tipos[analisis["tipo_contenido"]] = tipos.get(analisis["tipo_contenido"], 0) + 1
-            if analisis["ocr"]["estado"] == "aplicado":
-                resumen["paginas_con_ocr"] += 1
-            elif analisis["ocr"]["estado"] in ("no_disponible", "error"):
-                resumen["paginas_sin_ocr"] += 1
-            # Fase 3: una fila por cada vista real de la hoja (muebleia.recognition.vistas). Los cuerpos
-            # de geometria.py van a la vista interior (geometria.py no se modifica).
-            ids_vistas = _guardar_vistas(p["id"], analisis, bool(lectura_geom))
-            resumen["vistas"] += len(ids_vistas)
-            interior_id = _vista_interior(p["id"], analisis, ids_vistas) if lectura_geom else None
-            ambiente = resultado_det.get("ambiente") if not resultado_det.get("general") else None
-            for o in normalizador.normalizar_analisis(resultado_det, analisis, lectura_geom, p["numero"]):
-                instancia_id = _vincular_instancia(d["proyecto_id"], o, ambiente, resumen)
-                if o["metodo"] == "geometria":
-                    vista_id = interior_id
-                else:
-                    vista_id = ids_vistas[o["vista"]] if o.get("vista") is not None else None
-                if instancia_id and vista_id:
-                    insertar("vistas_instancias", instancia_id=instancia_id, vista_id=vista_id, relacion="origen",
-                             creado=datetime.now().isoformat())
-                resumen["medidas"] += _guardar_observacion(o, p["id"], documento_id, vista_id, instancia_id, proc_id)
-                resumen["observaciones"] += 1
-            actualizar("paginas", p["id"], estado_procesamiento="procesada", procesado=datetime.now().isoformat())
+            leidas.append(_leer_pagina(d, plano, p, motor_ocr, proc_id, resumen))
         except Error as e:
             errores.append({"pagina": p["numero"], "error": str(e)})
             actualizar("paginas", p["id"], estado_procesamiento="error", procesado=datetime.now().isoformat())
     if d["reemplaza_documento_id"]:
         _heredar_asociaciones(mapa_vistas, proc_id)
     resumen["asociaciones"] = asociar_documento(documento_id, proc_id)["nuevas"]
+    reconciliar(d, leidas, proc_id, resumen)
     actualizar("procesamientos", proc_id, finalizado=datetime.now().isoformat(), resumen_json=json.dumps(resumen),
                errores_json=json.dumps(errores), estado="con_errores" if errores else "completo")
     db().commit()
     return {"procesamiento_id": proc_id, "resumen": resumen, "errores": errores}
+
+
+def _leer_pagina(d, plano, p, motor_ocr, proc_id, resumen):
+    """Lee una página y guarda lo leído (sin crear muebles: eso es reconciliar()). Devuelve lo que hace
+    falta para reconciliar: vistas, cuerpos de geometria.py y muebles nombrados en el texto."""
+    def leer(pg):
+        try:
+            return texto_de(pg), lectura_pdf.analizar_pagina(pg, motor_ocr)
+        except Error:
+            raise
+        except Exception as e:  # PDF con una estructura que PDFium no puede recorrer
+            raise Error(f"No se pudo leer la página: {e}")
+    texto_digital, analisis = pagina_de(plano["id"], p["numero"], leer)
+    texto = texto_digital + ("\n" + analisis["texto_ocr"] if analisis["texto_ocr"] else "")
+    # el detector de muebles lee el texto digital (igual que antes) y, si hubo OCR, también ese texto
+    resultado_det = analizar(texto)
+    cotas_pag = pagina_de(plano["id"], p["numero"], cotas)  # geometria.leer sigue usando planos.cotas()
+    try:
+        with CANDADO:
+            lectura_geom = geometria.leer(CARPETA / plano["archivo"], p["numero"], cotas_pag)
+    except Exception:  # la mayoría de páginas no cumplen el mínimo que exige geometria.leer
+        lectura_geom = None
+    actualizar("paginas", p["id"], tipo_contenido=analisis["tipo_contenido"],
+               ancho_pt=analisis["tamano_pt"][0], alto_pt=analisis["tamano_pt"][1],
+               transformacion_json=json.dumps(analisis["transformacion"]),
+               metricas_json=json.dumps(analisis["metricas"]), ocr_json=json.dumps(analisis["ocr"]),
+               texto_ocr=analisis["texto_ocr"], version_motor=VERSION_MOTOR)
+    tipos = resumen["paginas_por_tipo"]
+    tipos[analisis["tipo_contenido"]] = tipos.get(analisis["tipo_contenido"], 0) + 1
+    if analisis["ocr"]["estado"] == "aplicado":
+        resumen["paginas_con_ocr"] += 1
+    elif analisis["ocr"]["estado"] in ("no_disponible", "error"):
+        resumen["paginas_sin_ocr"] += 1
+    # Fase 3: una fila por cada vista real de la hoja. Los cuerpos de geometria.py van a la vista interior.
+    ids_vistas = _guardar_vistas(p["id"], analisis, bool(lectura_geom))
+    resumen["vistas"] += len(ids_vistas)
+    interior_id = _vista_interior(p["id"], analisis, ids_vistas) if lectura_geom else None
+    leida = {"pagina": p, "texto": texto,
+             "ambiente": None if resultado_det.get("general") else (resultado_det.get("ambiente") or None),
+             "vistas": ids_vistas, "interior_id": interior_id, "cuerpos": [], "muebles": []}
+    for o in normalizador.normalizar_analisis(resultado_det, analisis, lectura_geom, p["numero"]):
+        if o["metodo"] == "geometria":
+            vista_id = interior_id
+        else:
+            vista_id = ids_vistas[o["vista"]] if o.get("vista") is not None else None
+        oid = _guardar_observacion(o, p["id"], d["id"], vista_id, None, proc_id)
+        resumen["medidas"] += len(o.get("medidas", []))
+        resumen["observaciones"] += 1
+        if o["tipo"] == "cuerpo_geometria":
+            leida["cuerpos"].append({"observacion_id": oid, "valor": o["valor"]})
+        elif o["tipo"] == "mueble_detectado":
+            leida["muebles"].append({"observacion_id": oid, "tipo": o["valor"]["tipo"]})
+    actualizar("paginas", p["id"], estado_procesamiento="procesada", procesado=datetime.now().isoformat())
+    return leida
+
+
+# --- reconciliación (Fase 4, §8): cada mueble candidato se compara con los muebles del proyecto ---
+
+TIPOS_DE_MUEBLE = ("interior", "frente", "planta", "lateral")  # una vista suelta de estos tipos es un candidato
+PRIORIDAD_VISTA = {"interior": 0, "frente": 1, "planta": 2, "lateral": 3}
+
+
+def _umbrales():
+    """Pesos y umbrales de identidad.puntuar(), configurables en la tabla 'config' (identidad_<clave>)."""
+    c = config()
+    return {k: int(c.get(f"identidad_{k}", v)) for k, v in identidad.PESOS.items()}
+
+
+def _vista_dict(v):
+    datos = json.loads(v["datos_json"] or "{}")
+    return {"id": v["id"], "pagina_id": v["pagina_id"], "tipo": v["tipo"], "codigo": v["codigo"] or None,
+            "dimensiones": {k: d["mm"] for k, d in
+                            reconocer_vistas.dimensiones_de(v["tipo"], datos.get("ejes") or {}).items()}}
+
+
+def _juntar(vistas_c, extra_dims=None):
+    """Código, dimensiones y contradicciones entre las vistas de un candidato."""
+    conflictos, dims, codigos = [], {}, sorted({v["codigo"] for v in vistas_c if v["codigo"]})
+    if len(codigos) > 1:
+        conflictos.append("códigos distintos en sus vistas: " + ", ".join(codigos))
+    valores = {}
+    for v in vistas_c:
+        for k, mm in v["dimensiones"].items():
+            valores.setdefault(k, []).append((mm, v["tipo"]))
+    for k, mm in (extra_dims or {}).items():
+        valores.setdefault(k, []).append((float(mm), "dibujo"))
+    for k, lista in valores.items():
+        if max(x for x, _ in lista) - min(x for x, _ in lista) > identidad.TOLERANCIA_DISTINTA:
+            conflictos.append(f"{identidad.NOMBRES[k]}: " + ", ".join(f"{x:g} mm en {t}" for x, t in lista))
+        dims[k] = lista[0][0]
+    return (codigos[0] if len(codigos) == 1 else None), dims, conflictos
+
+
+def _candidatos(d, leidas):
+    """Muebles candidatos de las páginas leídas en esta corrida (§8.2 paso 13)."""
+    vistas = {v["id"]: _vista_dict(v) for l in leidas for v in filas(
+        "SELECT * FROM vistas WHERE pagina_id=? AND vigente=1 AND tipo_detectado<>''", l["pagina"]["id"])}
+    por_pagina = {l["pagina"]["id"]: l for l in leidas}
+    asociaciones = filas("""SELECT a.* FROM asociaciones_vistas a JOIN vistas v ON v.id=a.vista_a_id
+                            JOIN paginas p ON p.id=v.pagina_id WHERE p.documento_id=? AND v.vigente=1""", d["id"])
+    pares = [(a["vista_a_id"], a["vista_b_id"], a["estado_revision"]) for a in asociaciones]
+    grupos = asociar.grupos(list(vistas), [x for x in pares if x[0] in vistas and x[1] in vistas])
+    agrupadas = {i for g in grupos for i in g}
+    grupos += [[i] for i, v in vistas.items() if i not in agrupadas and v["tipo"] in TIPOS_DE_MUEBLE]
+    salida, usadas = [], set()
+
+    def base(pagina_id, origen):
+        l = por_pagina[pagina_id]
+        lugares = identidad.ubicaciones(l["texto"])
+        return {"origen": origen, "pagina_id": pagina_id, "ambiente": l["ambiente"],
+                "ubicacion": next(iter(lugares)) if len(lugares) == 1 else None,
+                "tipo_mueble": l["muebles"][0]["tipo"] if len({m["tipo"] for m in l["muebles"]}) == 1 else None,
+                "cadena": d["cadena_id"], "documento_id": d["id"], "observaciones": []}
+
+    for l in leidas:  # cuerpos de geometria.py: cada uno es un mueble (o módulo) candidato
+        for c in l["cuerpos"]:
+            v = c["valor"]
+            vistas_c = [l["interior_id"]]
+            grupo = next((g for g in grupos if l["interior_id"] in g), None)
+            if grupo and len(l["cuerpos"]) == 1:  # un solo cuerpo: el grupo de vistas es el de ese mueble
+                vistas_c = sorted(grupo, key=lambda i: (PRIORIDAD_VISTA.get(vistas[i]["tipo"], 9), i))
+            usadas.update(vistas_c)
+            codigo, dims, conflictos = _juntar([vistas[i] for i in vistas_c if i in vistas],
+                                               {k: v[k] for k in ("ancho", "alto") if v.get(k)})
+            salida.append({**base(l["pagina"]["id"], "geometria"), "nombre": v["nombre"], "vistas": vistas_c,
+                           "codigo": codigo, "dimensiones": dims, "conflictos": conflictos,
+                           "observaciones": [c["observacion_id"]]})
+    for g in grupos:
+        if usadas & set(g):
+            continue
+        ordenadas = sorted(g, key=lambda i: (PRIORIDAD_VISTA.get(vistas[i]["tipo"], 9), i))
+        principal = vistas[ordenadas[0]]
+        codigo, dims, conflictos = _juntar([vistas[i] for i in ordenadas])
+        numero = por_pagina[principal["pagina_id"]]["pagina"]["numero"]
+        nombre = f"Mueble {codigo}" if codigo else f"Mueble sin código ({principal['tipo']}, pág. {numero})"
+        salida.append({**base(principal["pagina_id"], "vistas"), "nombre": nombre, "vistas": ordenadas,
+                       "codigo": codigo, "dimensiones": dims, "conflictos": conflictos})
+    con_candidato = {c["pagina_id"] for c in salida}
+    for l in leidas:
+        if l["pagina"]["id"] in con_candidato:
+            # hay dibujo: lo que nombra el texto es una pista del candidato de esa página, no otro mueble
+            solos = [c for c in salida if c["pagina_id"] == l["pagina"]["id"]]
+            if len(solos) == 1:
+                solos[0]["observaciones"] += [m["observacion_id"] for m in l["muebles"]]
+            continue
+        for m in l["muebles"]:  # sin dibujo: el mueble que nombra el texto (como antes de la Fase 4)
+            salida.append({**base(l["pagina"]["id"], "texto"), "nombre": m["tipo"], "tipo_mueble": m["tipo"],
+                           "vistas": [], "codigo": None, "dimensiones": {}, "conflictos": [],
+                           "observaciones": [m["observacion_id"]]})
+    for c in salida:
+        c["tipos_vista"] = sorted({vistas[i]["tipo"] for i in c["vistas"] if i in vistas})
+    return salida
+
+
+def atributos_de_instancia(instancia_id):
+    """Lo que se sabe de un mueble, para compararlo (identidad.puntuar): de sus vistas, de los hallazgos
+    que lo formaron, de sus observaciones y del ambiente asignado a mano."""
+    i = fila("SELECT * FROM muebles_instancias WHERE id=?", instancia_id)
+    m = {"id": instancia_id, "codigos": set(), "dimensiones": {}, "tipos_vista": set(), "cadenas": set(),
+         "documentos": set(), "ambiente": ambiente_de_instancia(instancia_id), "ubicacion": None, "tipo_mueble": None}
+
+    def dimension(k, mm, documento_id):
+        if not any(abs(e["mm"] - mm) <= identidad.TOLERANCIA_IGUAL and e["documento_id"] == documento_id
+                   for e in m["dimensiones"].get(k, [])):
+            m["dimensiones"].setdefault(k, []).append({"mm": mm, "documento_id": documento_id})
+
+    for v in filas("""SELECT v.*, p.documento_id, d.cadena_id FROM vistas_instancias vi JOIN vistas v ON v.id=vi.vista_id
+                      JOIN paginas p ON p.id=v.pagina_id JOIN documentos d ON d.id=p.documento_id
+                      WHERE vi.instancia_id=? AND vi.estado_revision<>'rechazada' AND v.vigente=1""", instancia_id):
+        x = _vista_dict(v)
+        if x["codigo"]:
+            m["codigos"].add(x["codigo"])
+        if v["tipo"] in TIPOS_DE_MUEBLE:
+            m["tipos_vista"].add(v["tipo"])
+        m["cadenas"].add(v["cadena_id"])
+        m["documentos"].add(v["documento_id"])
+        for k, mm in x["dimensiones"].items():
+            dimension(k, mm, v["documento_id"])
+    for h in filas("""SELECT h.atributos_json, h.documento_id, d.cadena_id FROM hallazgos h
+                      JOIN documentos d ON d.id=h.documento_id
+                      WHERE (h.instancia_id=? OR h.decision_instancia_id=?)
+                      AND NOT (h.estado_revision='resuelto' AND h.decision='descartar')""", instancia_id, instancia_id):
+        a = json.loads(h["atributos_json"])
+        m["cadenas"].add(h["cadena_id"])
+        if a.get("codigo"):
+            m["codigos"].add(a["codigo"])
+        m["tipos_vista"].update(a.get("tipos_vista") or [])
+        for k, mm in (a.get("dimensiones") or {}).items():
+            dimension(k, mm, h["documento_id"])
+        m["ubicacion"] = m["ubicacion"] or a.get("ubicacion")
+        m["tipo_mueble"] = m["tipo_mueble"] or a.get("tipo_mueble")
+    for o in filas("""SELECT o.tipo, o.valor_json, p.documento_id, d.cadena_id FROM observaciones o
+                      JOIN paginas p ON p.id=o.pagina_id JOIN documentos d ON d.id=p.documento_id
+                      WHERE o.instancia_id=? AND o.vigente=1""", instancia_id):
+        v = json.loads(o["valor_json"])
+        m["cadenas"].add(o["cadena_id"])
+        if o["tipo"] == "mueble_detectado":
+            m["tipo_mueble"] = m["tipo_mueble"] or v.get("tipo")
+        elif o["tipo"] == "cuerpo_geometria":
+            for k in ("ancho", "alto"):
+                if v.get(k):
+                    dimension(k, float(v[k]), o["documento_id"])
+    if i["ambiente_id"]:  # el ambiente asignado a mano manda sobre la ubicación leída
+        a = fila("SELECT * FROM ambientes WHERE id=?", i["ambiente_id"])
+        lugares = identidad.ubicaciones(a["nombre"])
+        m["ubicacion"] = next(iter(lugares)) if len(lugares) == 1 else a["nombre"].upper()
+    return m
+
+
+def _vincular_vistas(instancia_id, vistas_ids, hallazgo_id, estado, principal_origen):
+    """Vincula las vistas del candidato al mueble. La principal es 'origen' si el mueble nace de este
+    candidato; las demás quedan 'asociada', ligadas a la asociación entre vistas que las une (si se
+    rechaza esa asociación, el vínculo cae con ella)."""
+    if not vistas_ids:
+        return
+    principal = vistas_ids[0]
+    marcas = ",".join("?" * len(vistas_ids))
+    asociaciones = filas(f"""SELECT * FROM asociaciones_vistas WHERE estado_revision IN ('pendiente','confirmada')
+                             AND vista_a_id IN ({marcas}) AND vista_b_id IN ({marcas})""", *vistas_ids, *vistas_ids)
+    enlace, alcanzadas, frontera = {}, {principal}, [principal]
+    while frontera:  # recorrido desde la vista principal por las asociaciones del grupo
+        actual = frontera.pop()
+        for a in asociaciones:
+            for x, y in ((a["vista_a_id"], a["vista_b_id"]), (a["vista_b_id"], a["vista_a_id"])):
+                if x == actual and y not in alcanzadas:
+                    alcanzadas.add(y)
+                    enlace[y] = a["id"]
+                    frontera.append(y)
+    for vid in vistas_ids:
+        if filas("SELECT id FROM vistas_instancias WHERE instancia_id=? AND vista_id=?", instancia_id, vid):
+            continue
+        insertar("vistas_instancias", instancia_id=instancia_id, vista_id=vid,
+                 relacion="origen" if principal_origen and vid == principal else "asociada",
+                 asociacion_id=enlace.get(vid), hallazgo_id=hallazgo_id, estado_revision=estado,
+                 creado=datetime.now().isoformat())
+
+
+def _asignar_observaciones(instancia_id, observaciones):
+    if observaciones:
+        db().execute(f"UPDATE observaciones SET instancia_id=? WHERE id IN ({','.join('?' * len(observaciones))})",
+                     (instancia_id, *observaciones))
+
+
+def _crear_instancia(d, c, hallazgo_id, estado_vinculo="pendiente"):
+    dims = c["dimensiones"]
+    iid = _instancia_de(d["proyecto_id"], c.get("tipo_mueble") or c["nombre"], c.get("ambiente"), dims.get("ancho"),
+                        dims.get("alto"), dims.get("prof"), nombre=c["nombre"])
+    _vincular_vistas(iid, c["vistas"], hallazgo_id, estado_vinculo, True)
+    _asignar_observaciones(iid, c["observaciones"])
+    return iid
+
+
+def reconciliar(d, leidas, proc_id, resumen):
+    """§8.2 pasos 13-19: cada candidato termina en un estado de §8.1 y queda en la bandeja de revisión.
+    NEW crea un mueble (en borrador, nunca aprobado solo); MATCHED_EXISTING suma la evidencia al mueble
+    existente; los demás estados no crean ni cambian muebles hasta que decida una persona."""
+    umbrales = _umbrales()
+    for c in _candidatos(d, leidas):
+        ya = filas(f"""SELECT DISTINCT vi.instancia_id FROM vistas_instancias vi JOIN muebles_instancias i
+                       ON i.id=vi.instancia_id WHERE vi.estado_revision<>'rechazada'
+                       AND i.estado NOT IN ('fusionada','descartada')
+                       AND vi.vista_id IN ({",".join("?" * len(c["vistas"])) or "NULL"})""", *c["vistas"])
+        existentes = [r["id"] for r in filas("""SELECT id FROM muebles_instancias WHERE proyecto_id=?
+                                                AND estado NOT IN ('fusionada','descartada') ORDER BY id""",
+                                             d["proyecto_id"])]
+        muebles = {i: atributos_de_instancia(i) for i in existentes}
+        comparaciones = [identidad.puntuar(c, m, umbrales) for m in muebles.values()]
+        if len(ya) == 1:  # una vista del grupo ya es de un mueble (heredada de una página igual)
+            estado, motivo, existente = "MATCHED_EXISTING", "una de sus vistas ya es de este mueble", ya[0]["instancia_id"]
+        else:
+            estado, motivo, elegida = identidad.decidir(c, comparaciones, c["conflictos"], muebles, umbrales)
+            existente = elegida["instancia_id"] if elegida else None
+        atributos = {k: c[k] for k in ("nombre", "codigo", "dimensiones", "ambiente", "ubicacion", "tipo_mueble",
+                                       "tipos_vista")}
+        hid = insertar("hallazgos", proyecto_id=d["proyecto_id"], documento_id=d["id"], pagina_id=c["pagina_id"],
+                       procesamiento_id=proc_id, origen=c["origen"], estado=estado, motivo=motivo,
+                       atributos_json=json.dumps(atributos, ensure_ascii=False),
+                       comparaciones_json=json.dumps(sorted(comparaciones, key=lambda r: -r["puntaje"])[:3],
+                                                     ensure_ascii=False),
+                       conflictos_json=json.dumps(c["conflictos"], ensure_ascii=False),
+                       observaciones_json=json.dumps(c["observaciones"]), instancia_existente_id=existente,
+                       creado=datetime.now().isoformat())
+        for vid in c["vistas"]:
+            insertar("hallazgos_vistas", hallazgo_id=hid, vista_id=vid)
+        if estado == "NEW":
+            iid = _crear_instancia(d, c, hid)
+            actualizar("hallazgos", hid, instancia_id=iid)
+            resumen["instancias_nuevas"] += 1
+            resumen["candidatos"] += len(generar_candidatos(iid, confirmar=False))
+        elif estado == "MATCHED_EXISTING":
+            _vincular_vistas(existente, c["vistas"], hid, "pendiente", False)
+            _asignar_observaciones(existente, c["observaciones"])
+            actualizar("hallazgos", hid, instancia_id=existente)
+        resumen["hallazgos"][estado] = resumen["hallazgos"].get(estado, 0) + 1
+
+
+DECISIONES = {"mismo": "es el mismo mueble", "distinto": "es otro mueble", "descartar": "no es un mueble"}
+
+
+def resolver_hallazgo(hallazgo_id, decision, instancia_id=None, motivo=""):
+    """La decisión de una persona sobre un hallazgo (§8.2 paso 20): queda con su puntaje y sus factores en
+    el historial. 'mismo': su evidencia pasa al mueble elegido; 'distinto': es un mueble aparte; 'descartar':
+    no es un mueble (si había creado uno, queda descartado). Nada se borra."""
+    if decision not in DECISIONES:
+        raise Error("La decisión tiene que ser 'mismo', 'distinto' o 'descartar'.")
+    h = fila("SELECT * FROM hallazgos WHERE id=?", hallazgo_id)
+    if h["estado_revision"] == "resuelto":
+        raise Error("Este hallazgo ya se resolvió.")
+    d = fila("SELECT * FROM documentos WHERE id=?", h["documento_id"])
+    a = json.loads(h["atributos_json"])
+    vistas_ids = [v["vista_id"] for v in filas("SELECT vista_id FROM hallazgos_vistas WHERE hallazgo_id=? "
+                                               "ORDER BY rowid", hallazgo_id)]
+    observaciones = json.loads(h["observaciones_json"])
+    ahora = datetime.now().isoformat()
+    destino = None
+    if decision == "mismo":
+        try:
+            destino = int(instancia_id or h["instancia_existente_id"] or 0)
+        except (TypeError, ValueError):
+            raise Error("El mueble elegido no es válido.")
+        if not destino:
+            raise Error("Elegí con qué mueble es el mismo.")
+        otro = fila("SELECT * FROM muebles_instancias WHERE id=?", destino)
+        if otro["proyecto_id"] != h["proyecto_id"] or otro["estado"] in ("fusionada", "descartada"):
+            raise Error("Ese mueble no está activo en este proyecto.")
+        if h["instancia_id"] and h["instancia_id"] != destino:  # había creado su propio mueble: se fusiona
+            _fusionar(h["instancia_id"], destino)
+            eventos.registrar(h["proyecto_id"], "instancia", h["instancia_id"], "instancia_fusionada",
+                              {"estado": "borrador"}, {"estado": "fusionada", "en_instancia": destino,
+                                                       "hallazgo": hallazgo_id})
+        db().execute("UPDATE vistas_instancias SET estado_revision='confirmada' WHERE hallazgo_id=? AND instancia_id=?",
+                     (hallazgo_id, destino))
+        _vincular_vistas(destino, vistas_ids, hallazgo_id, "confirmada", False)
+        _asignar_observaciones(destino, observaciones)
+        if h["estado"] == "MODIFIED":
+            cambios = next((c["cambios"] for c in json.loads(h["comparaciones_json"])
+                            if c["instancia_id"] == destino), [])
+            eventos.registrar(h["proyecto_id"], "instancia", destino, "instancia_modificada",
+                              {x["dimension"]: x["antes"] for x in cambios},
+                              {**{x["dimension"]: x["despues"] for x in cambios}, "hallazgo": hallazgo_id,
+                               "documento": d["nombre_original"]})
+    elif decision == "distinto":
+        if h["instancia_id"] and h["estado"] == "MATCHED_EXISTING":  # se había sumado a otro mueble: se separa
+            db().execute("UPDATE vistas_instancias SET estado_revision='rechazada' WHERE hallazgo_id=? AND instancia_id=?",
+                         (hallazgo_id, h["instancia_id"]))
+        if h["estado"] == "NEW" and h["instancia_id"]:
+            destino = h["instancia_id"]
+            db().execute("UPDATE vistas_instancias SET estado_revision='confirmada' WHERE hallazgo_id=? AND instancia_id=?",
+                         (hallazgo_id, destino))
+        else:
+            destino = _crear_instancia(d, {**a, "vistas": vistas_ids, "observaciones": observaciones},
+                                       hallazgo_id, "confirmada")
+    else:
+        if h["instancia_id"] and h["estado"] == "NEW":
+            actualizar("muebles_instancias", h["instancia_id"], estado="descartada", actualizado=ahora)
+        db().execute("UPDATE vistas_instancias SET estado_revision='rechazada' WHERE hallazgo_id=?", (hallazgo_id,))
+    actualizar("hallazgos", hallazgo_id, estado_revision="resuelto", decision=decision, decision_instancia_id=destino,
+               decision_motivo=str(motivo or "")[:300], usuario="local", revisado=ahora,
+               instancia_id=h["instancia_id"] if decision == "descartar" else destino)
+    comparacion = next((c for c in json.loads(h["comparaciones_json"]) if c["instancia_id"] == destino), None)
+    eventos.registrar(h["proyecto_id"], "hallazgo", hallazgo_id, "hallazgo_resuelto",
+                      {"estado": h["estado"], "motivo": h["motivo"]},
+                      {"decision": decision, "instancia": destino,
+                       "puntaje": comparacion["puntaje"] if comparacion else None,
+                       "factores": (comparacion["a_favor"] + comparacion["en_contra"]) if comparacion else [],
+                       "motivo": motivo or ""})
+    db().commit()
+    return {"id": hallazgo_id, "decision": decision, "instancia_id": destino}
 
 
 def _heredar_asociaciones(mapa_vistas, proc_id):
@@ -557,7 +944,8 @@ def asociar_documento(documento_id, proc_id=None):
     código vigentes (una corrección puede subir o bajar el puntaje): si dejan de alcanzar el umbral
     quedan 'obsoleta', y si lo vuelven a alcanzar, 'pendiente'. En la transacción en curso."""
     vistas = [_para_asociar(v) for v in filas("""SELECT v.* FROM vistas v JOIN paginas p ON p.id=v.pagina_id
-                                                 WHERE p.documento_id=? AND v.tipo_detectado<>'' ORDER BY v.id""",
+                                                 WHERE p.documento_id=? AND v.tipo_detectado<>'' AND v.vigente=1
+                                                 ORDER BY v.id""",
                                               documento_id)]
     existentes = {(a["vista_a_id"], a["vista_b_id"]): a for a in filas(
         """SELECT a.* FROM asociaciones_vistas a JOIN vistas v ON v.id=a.vista_a_id JOIN paginas p ON p.id=v.pagina_id
@@ -740,7 +1128,9 @@ def listar_instancias(proyecto_id):
                                    vi.relacion, vi.estado_revision FROM vistas_instancias vi
                               JOIN vistas v ON v.id=vi.vista_id JOIN paginas p ON p.id=v.pagina_id
                               JOIN documentos d ON d.id=p.documento_id
-                              WHERE vi.instancia_id=? AND vi.estado_revision<>'rechazada' ORDER BY vi.id""", i["id"])
+                              WHERE vi.instancia_id=? AND vi.estado_revision<>'rechazada' AND v.vigente=1
+                              ORDER BY vi.id""", i["id"])
+        i["bloqueos"] = bloqueos_de(i["id"])
     return jsonify(instancias)
 
 
@@ -812,8 +1202,11 @@ def ambientes_sugeridos(instancia_id):
     """Ambientes que el TEXTO de las páginas donde aparece este mueble menciona. Es solo una pista
     para quien revisa (§7 de la especificación): nunca se asigna sola."""
     return [json.loads(r["valor_json"]) for r in filas(
-        """SELECT DISTINCT valor_json FROM observaciones WHERE tipo='ambiente' AND pagina_id IN
-           (SELECT pagina_id FROM observaciones WHERE instancia_id=?) ORDER BY valor_json""", instancia_id)]
+        """SELECT DISTINCT valor_json FROM observaciones WHERE tipo='ambiente' AND vigente=1 AND pagina_id IN
+           (SELECT pagina_id FROM observaciones WHERE instancia_id=? AND vigente=1
+            UNION SELECT v.pagina_id FROM vistas_instancias vi JOIN vistas v ON v.id=vi.vista_id
+                  WHERE vi.instancia_id=? AND vi.estado_revision<>'rechazada' AND v.vigente=1)
+           ORDER BY valor_json""", instancia_id, instancia_id)]
 
 
 @rutas.get("/proyectos/<int:proyecto_id>/ambientes")
@@ -882,9 +1275,9 @@ def lectura_documento(documento_id):
     d = fila("SELECT * FROM documentos WHERE id=?", documento_id)
     paginas = []
     for p in filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id):
-        obs = filas("""SELECT tipo, valor_json FROM observaciones WHERE pagina_id=? AND tipo IN ('escala','aviso',
-                       'unidad_declarada') ORDER BY id""", p["id"])
-        paginas.append({"numero": p["numero"], "estado": p["estado_procesamiento"],
+        obs = filas("""SELECT tipo, valor_json FROM observaciones WHERE pagina_id=? AND vigente=1 AND tipo IN
+                       ('escala','aviso','unidad_declarada') ORDER BY id""", p["id"])
+        paginas.append({"numero": p["numero"], "estado": p["estado_procesamiento"], "version_motor": p["version_motor"],
                         "tipo_contenido": p["tipo_contenido"], "tamano_pt": [p["ancho_pt"], p["alto_pt"]],
                         "metricas": json.loads(p["metricas_json"]), "ocr": json.loads(p["ocr_json"]),
                         "escalas": [json.loads(o["valor_json"]) for o in obs if o["tipo"] == "escala"],
@@ -894,16 +1287,18 @@ def lectura_documento(documento_id):
                               e.bbox_pdf FROM medidas m
                        JOIN observaciones o ON o.id=m.observacion_id JOIN paginas p ON p.id=o.pagina_id
                        LEFT JOIN evidencias e ON e.id=m.evidencia_id
-                       WHERE p.documento_id=? ORDER BY p.numero, m.id""", documento_id)
+                       WHERE p.documento_id=? AND o.vigente=1 ORDER BY p.numero, m.id""", documento_id)
     for m in medidas:
         valor = json.loads(m.pop("valor_json"))
         m["texto_original"] = valor.get("texto_original", m["valor_original"])
         m["bounding_box"] = json.loads(m["bounding_box"]) if m["bounding_box"] else None
         m["bbox_pdf"] = json.loads(m["bbox_pdf"]) if m["bbox_pdf"] else None
     vistas = filas("""SELECT v.*, p.numero AS pagina,
-                             (SELECT COUNT(*) FROM observaciones o WHERE o.vista_id=v.id AND o.tipo='dimension') AS cotas
+                             (SELECT COUNT(*) FROM observaciones o WHERE o.vista_id=v.id AND o.tipo='dimension'
+                              AND o.vigente=1) AS cotas
                       FROM vistas v JOIN paginas p ON p.id=v.pagina_id
-                      WHERE p.documento_id=? AND v.tipo_detectado<>'' ORDER BY p.numero, v.id""", documento_id)
+                      WHERE p.documento_id=? AND v.tipo_detectado<>'' AND v.vigente=1
+                      ORDER BY p.numero, v.id""", documento_id)
     for v in vistas:
         datos = json.loads(v.pop("datos_json") or "{}")
         v["bounding_box"] = json.loads(v["bounding_box"]) if v["bounding_box"] else None
@@ -924,6 +1319,36 @@ def lectura_documento(documento_id):
                     | {"metadatos": json.loads(d["metadatos_json"])}, "paginas": paginas, "medidas": medidas,
                     "vistas": vistas, "asociaciones": asociaciones, "grupos": grupos,
                     "tipos_vista": list(reconocer_vistas.TIPOS)})
+
+
+@rutas.get("/proyectos/<int:proyecto_id>/hallazgos")
+def listar_hallazgos(proyecto_id):
+    """Bandeja de revisión (§8.1): los hallazgos del proyecto, primero los pendientes."""
+    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    nombres = {i["id"]: i["nombre"] for i in filas("SELECT id, nombre FROM muebles_instancias WHERE proyecto_id=?",
+                                                    proyecto_id)}
+    salida = filas("""SELECT h.*, d.nombre_original AS documento, d.version_documento, p.numero AS pagina
+                      FROM hallazgos h JOIN documentos d ON d.id=h.documento_id LEFT JOIN paginas p ON p.id=h.pagina_id
+                      WHERE h.proyecto_id=? ORDER BY h.estado_revision='resuelto', h.id DESC""", proyecto_id)
+    for h in salida:
+        h["atributos"] = json.loads(h.pop("atributos_json"))
+        h["comparaciones"] = json.loads(h.pop("comparaciones_json"))
+        h["conflictos"] = json.loads(h.pop("conflictos_json"))
+        h.pop("observaciones_json")
+        for c in h["comparaciones"]:
+            c["nombre"] = nombres.get(c["instancia_id"], "")
+        h["instancia"] = nombres.get(h["instancia_id"])
+        h["instancia_existente"] = nombres.get(h["instancia_existente_id"])
+        h["vistas"] = filas("""SELECT v.id, v.tipo, v.rotulo, v.codigo, pg.numero AS pagina FROM hallazgos_vistas hv
+                               JOIN vistas v ON v.id=hv.vista_id JOIN paginas pg ON pg.id=v.pagina_id
+                               WHERE hv.hallazgo_id=? ORDER BY hv.rowid""", h["id"])
+    return jsonify(salida)
+
+
+@rutas.post("/hallazgos/<int:hallazgo_id>/resolver")
+def resolver_hallazgo_ruta(hallazgo_id):
+    c = cuerpo()
+    return jsonify(resolver_hallazgo(hallazgo_id, c.get("decision"), c.get("instancia_id"), c.get("motivo", "")))
 
 
 @rutas.post("/vistas/<int:vista_id>/revision")

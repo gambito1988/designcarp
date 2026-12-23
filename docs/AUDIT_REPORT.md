@@ -94,10 +94,10 @@ Clasificación de cada hallazgo: **C** = confirmado (con una prueba ejecutada o 
 |---|---|---|---|---|
 | 1 | El backup diario se hacía **después** de migrar y se sobrescribía en el mismo día | C | §14 | **Resuelto en 0.5** (copia previa con fecha y hora) |
 | 2 | Migraciones con `ALTER` sueltos, sin número de versión | C | §14 | **Resuelto en 0.5** |
-| 3 | `procesar_documento` hace varios commits a mitad del proceso; si hay un error inesperado, el procesamiento queda "en_curso" | C | §8.3 | Fase 4 |
-| 4 | Las páginas se comparan por número: si se reordenan, se tratan como modificadas | C (código) | §21 | Fase 4 |
-| 5 | La huella de página depende del render de pypdfium2 | P | §8.3 | versión fijada en 0.5; rediseño en Fase 4 |
-| 6 | No existen los estados NEW, MATCHED_EXISTING, MODIFIED, CONFLICT ni UNRESOLVED | C | §8.1 | Fase 4 |
+| 3 | `procesar_documento` hace varios commits a mitad del proceso; si hay un error inesperado, el procesamiento queda "en_curso" | C | §8.3 | **Resuelto en Fase 4** (una transacción; si falla, se deshace y queda `fallido`) |
+| 4 | Las páginas se comparan por número: si se reordenan, se tratan como modificadas | C (código) | §21 | **Resuelto en Fase 4** (se emparejan por contenido) |
+| 5 | La huella de página depende del render de pypdfium2 | P | §8.3 | versión fijada en 0.5. **Sigue abierto:** la huella incluye un render chico para notar cambios de dibujo; al actualizar pypdfium2 las páginas pueden verse como modificadas (no se pierde nada: se vuelven a leer y se comparan por identidad) |
+| 6 | No existen los estados NEW, MATCHED_EXISTING, MODIFIED, CONFLICT ni UNRESOLVED | C | §8.1 | **Resuelto en Fase 4** (tabla `hallazgos` y bandeja de revisión) |
 | 7 | Las medidas no tienen `original_unit`, `source_type` ni `review_status` | C | §16 | **Resuelto en Fase 2** (tabla `medidas`) |
 | 8 | Solo se reconocen cotas en metros con dos decimales; no se detecta la escala | C | §6.2 | **Resuelto en Fase 2** (mm/cm/m con unidad original; la escala se registra, no se usa para medir) |
 | 9 | No hay OCR ni clasificación de vistas; las posiciones están en % de la página | C | §6.2, §7 | OCR y coordenadas PDF: **resuelto en Fase 2**. Vistas: **resuelto en Fase 3** |
@@ -111,9 +111,9 @@ Clasificación de cada hallazgo: **C** = confirmado (con una prueba ejecutada o 
 | 17 | `ejemplo_rodriguez.py` presenta medidas del plano Rodríguez Peña como datos, aunque son hipótesis sin aprobar | C | §22 | **Resuelto en Fase 1** |
 | 18 | El nombre `muebles` (mueble dentro de un presupuesto) choca con `muebles_instancias` | C | claridad | se documenta; no se renombra |
 | 19 | (Surge con la Fase 0.5) Si la app se abre con una base de una versión más nueva, se niega a abrirla pero el mensaje no se ve en la ventana | C | robustez | **Resuelto en Fase 1** |
-| 20 | El criterio "mismo ambiente" del puntaje de coincidencias nunca suma: la observación de ambiente se guarda sin instancia y `_atributos()` solo lee observaciones con instancia | C (probado) | §8.2 | Fase 4 (rehacer el puntaje) |
+| 20 | El criterio "mismo ambiente" del puntaje de coincidencias nunca suma: la observación de ambiente se guarda sin instancia y `_atributos()` solo lee observaciones con instancia | C (probado) | §8.2 | **Resuelto en Fase 4** (el ambiente se toma de las páginas del mueble) |
 | 21 | Se podía subir una versión nueva de un documento ya superado, lo que dejaba dos "últimas versiones" en la misma cadena | C (código) | §9 | **Resuelto en Fase 1** |
-| 22 | Las páginas procesadas con una versión anterior del motor no se vuelven a leer al actualizarlo (quedan sin clasificar y sin medidas con procedencia) | C (código) | §8.2 | Fase 4 (reprocesar por versión de motor) |
+| 22 | Las páginas procesadas con una versión anterior del motor no se vuelven a leer al actualizarlo (quedan sin clasificar y sin medidas con procedencia) | C (código) | §8.2 | **Resuelto en Fase 4** (se vuelven a leer; lo anterior queda no vigente) |
 | 23 | Lo que está dentro de un form XObject (habitual en PDFs de CAD) se ubicaba con las coordenadas del form y no las de la página: zonas de imagen corridas para el OCR (Fase 2) | C (código) | §6.2 | **Resuelto en Fase 3** (`muebleia/pdf/objetos.py`) |
 
 ## 7. Compatibilidad: lo que no se puede perder

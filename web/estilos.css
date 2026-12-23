@@ -76,6 +76,8 @@ details > form { margin-top: 12px; }
 .etiqueta { font-size: .8em; padding: 2px 8px; border-radius: 10px; }
 .etiqueta.leido { background: #e6f4ea; }
 .etiqueta.supuesto { background: #fdf0d5; }
+.etiqueta.conflicto { background: #fde2e1; }
+section.hallazgo ul { margin: .3em 0; }
 td .tilde { flex-direction: row; align-items: center; gap: 10px; }
 td .tilde input { width: 20px; height: 20px; flex: none; }
 section.relleno { margin-bottom: 14px; }

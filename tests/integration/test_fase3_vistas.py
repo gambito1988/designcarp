@@ -128,13 +128,15 @@ def test_confirmar_asociacion_suma_la_vista_al_mueble(cliente, sin_ocr, monkeypa
     l = lectura(cliente, d["id"])
     i, p = por_tipo(l)["interior"], por_tipo(l)["planta"]
     [mueble] = cliente.get(f"incremental/proyectos/{pid}/instancias")
-    # el cuerpo que leyó geometria.py sale de la vista interior
-    assert [(x["id"], x["relacion"]) for x in mueble["vistas"]] == [(i["id"], "origen")]
+    # el cuerpo que leyó geometria.py sale de la vista interior; la planta asociada queda a revisar (Fase 4)
+    assert [(x["id"], x["relacion"], x["estado_revision"]) for x in mueble["vistas"]] == [
+        (i["id"], "origen", "pendiente"), (p["id"], "asociada", "pendiente")]
     a = asociacion(l, i, p)
     r = cliente.post(f"incremental/asociaciones/{a['id']}/resolver", {"decision": "confirmar"})
-    assert r["vinculos_nuevos"] == 1
+    assert r["vinculos_nuevos"] == 0  # ya estaba vinculada: se confirma el vínculo
     [mueble] = cliente.get(f"incremental/proyectos/{pid}/instancias")
-    assert [(x["id"], x["relacion"]) for x in mueble["vistas"]] == [(i["id"], "origen"), (p["id"], "asociada")]
+    assert [(x["id"], x["relacion"], x["estado_revision"]) for x in mueble["vistas"]] == [
+        (i["id"], "origen", "pendiente"), (p["id"], "asociada", "confirmada")]
     # la misma decisión dos veces es un error; cambiar de opinión, no
     cliente.post(f"incremental/asociaciones/{a['id']}/resolver", {"decision": "confirmar"}, ok=400)
     cliente.post(f"incremental/asociaciones/{a['id']}/resolver", {"decision": "rechazar", "motivo": "otro mueble"})

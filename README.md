@@ -84,6 +84,18 @@ rótulo, el código del mueble y la escala, y le asigna sus cotas. Después prop
 mueble, con las razones a favor y en contra. Vos confirmás o rechazás cada propuesta y podés corregir el tipo
 o el código de una vista. Lo que leyó el programa se conserva, y cada decisión queda en el historial.
 
+Cuando subís otro plano del mismo proyecto (una versión nueva, una hoja con una vista que faltaba o un
+mueble más), el programa compara lo que encuentra con los muebles que ya tiene. Lo deja en la **bandeja de
+revisión**:
+- si es un mueble nuevo;
+- si ya estaba (y le suma las vistas);
+- si cambió de medidas;
+- si podría estar repetido;
+- si hay datos que se contradicen.
+
+Nunca une ni borra un mueble solo. Un conflicto o un cambio de medidas sin revisar bloquea el despiece de ese
+mueble hasta que decidas.
+
 Para leer planos escaneados o fotos hace falta **Tesseract**, que se instala aparte y es gratuito:
 `winget install UB-Mannheim.TesseractOCR`. Si no está instalado, la app funciona igual y avisa qué páginas
 no pudo leer. Tesseract corre en la PC: las imágenes no se envían a ningún servicio externo. Para desactivarlo,

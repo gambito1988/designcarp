@@ -168,6 +168,58 @@ puntos PDF.
 acumulando sus matrices. pdfium las da en coordenadas del form; se verificó con forms anidados.
 
 **Límites de esta fase:**
-- Las asociaciones se buscan dentro de un mismo documento. Entre documentos distintos es la Fase 4.
+- Las asociaciones se buscan dentro de un mismo documento. Entre documentos distintos lo resuelve la
+  identidad de la Fase 4 (D10).
 - Las dimensiones de una vista son la cota mayor en cada dirección: es una pista para asociar, no una
   medida del mueble.
+
+### D10. Reconocimiento incremental e identidad de muebles (Fase 4)
+
+**Procesar un documento** es una sola transacción (§8.3). Si algo falla, se deshace todo y el
+procesamiento queda `fallido`; se puede volver a intentar.
+
+**Páginas:** se emparejan con las de la versión anterior por la huella de contenido, no por el número. Una
+hoja que cambió de lugar es "igual" y hereda lo revisado. Cada página guarda con qué versión del motor se
+leyó. Si es anterior a `VERSION_MOTOR`, se vuelve a leer: lo leído antes queda con `vigente=0`, no se borra.
+
+**Candidatos:** cada página se lee sin crear muebles. Después se arman los candidatos:
+- cada cuerpo de `geometria.py`;
+- cada grupo de vistas asociadas, o cada vista suelta con código;
+- el texto, solo en páginas sin otro candidato.
+
+**Identidad (`muebleia/recognition/identidad.py`, funciones puras):** cada candidato se compara con cada
+mueble del proyecto. El puntaje es explicable, con cada factor escrito como evidencia a favor o en contra:
+- código;
+- ubicación escrita en la hoja ("DORMITORIO 2");
+- ambiente;
+- tipo de mueble según el texto (solo una pista);
+- dimensiones;
+- si viene del mismo plano o de una versión de él.
+
+Los pesos y umbrales se pueden cambiar en la tabla `config` con claves `identidad_<clave>`.
+
+**Estado:** sale en un orden fijo; ante la duda, se pregunta:
+1. CONFLICT si el candidato se contradice, coincide con dos muebles o contradice una cota del mismo plano.
+2. UNRESOLVED si no hay con qué identificarlo.
+3. Con el mismo código y sin lugar distinto:
+   - MODIFIED si cambió alguna dimensión;
+   - MATCHED_EXISTING si viene de una versión del mismo plano o agrega vistas;
+   - si no, POSSIBLE_DUPLICATE.
+4. Sin código, por puntaje: alto y sin nada en contra se une; medio es POSSIBLE_DUPLICATE; bajo es NEW.
+
+Dos muebles iguales en lugares distintos son dos muebles.
+
+**Qué hace cada estado:**
+- Solo NEW crea un mueble.
+- MATCHED_EXISTING suma las vistas y los datos al mueble existente.
+- Los demás no tocan ningún mueble hasta que una persona decide en la bandeja de revisión.
+- Un CONFLICT o un MODIFIED pendiente bloquea el despiece (BLOCKER).
+
+**Decisiones:** `mismo`, `distinto` o `descartar` quedan en el historial con el puntaje y los factores. Al
+aceptar un MODIFIED se registra `instancia_modificada` con las medidas antes y después.
+
+**Límites:**
+- El ambiente que da el detector es una categoría ("dormitorio"): no distingue dos dormitorios. Lo que
+  distingue es la ubicación escrita en la hoja.
+- La huella de página todavía usa un render (auditoría #5).
+

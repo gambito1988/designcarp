@@ -1,6 +1,29 @@
 # CHANGELOG
 
-## [Sin publicar] — rama `muebleia/fase-3`
+## [Sin publicar] — rama `muebleia/fase-4`
+
+### Fase 4 — Reconocimiento incremental
+- **`muebleia/recognition/identidad.py`:** decide si lo que trae un plano es un mueble que ya está en el
+  proyecto, con los estados de §8.1:
+  - NEW, MATCHED_EXISTING, POSSIBLE_DUPLICATE, MODIFIED, CONFLICT y UNRESOLVED;
+  - puntaje explicable y configurable;
+  - dos muebles iguales en habitaciones distintas son dos muebles.
+- **Migración 005:** tablas `hallazgos` y `hallazgos_vistas`; `paginas.version_motor`; `vigente` en
+  observaciones y vistas.
+- **Procesamiento** (motor 1.3.0):
+  - una sola transacción: si algo falla, no queda nada a medias;
+  - las páginas se comparan por contenido: reordenarlas no cambia nada;
+  - las páginas leídas con un motor anterior se vuelven a leer sin borrar lo anterior (auditoría #22);
+  - el criterio "mismo ambiente" del puntaje de coincidencias ahora suma (auditoría #20).
+- **Bloqueos:** un conflicto o un cambio de medidas sin revisar impide generar el despiece de ese mueble.
+- **API nueva:** `GET /api/incremental/proyectos/<id>/hallazgos` y
+  `POST /api/incremental/hallazgos/<id>/resolver`.
+- **Interfaz:** bandeja de revisión en cada proyecto. Muestra por qué el programa relacionó cada hallazgo
+  (a favor y en contra) y las medidas que cambiaron. Botones: mismo mueble, otro mueble o no es un mueble.
+  Cada mueble muestra sus bloqueos. Captura en `docs/capturas/fase4-bandeja.png`.
+- **Pruebas:** 33 nuevas, entre ellas los casos de documentos de §21.
+
+## Fase 3 — rama `muebleia/fase-3`
 
 ### Fase 3 — Vistas y asociación de vistas del mismo mueble
 - **`muebleia/recognition/vistas.py`:** separa las vistas de cada hoja.

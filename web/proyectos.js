@@ -11,15 +11,16 @@ async function cargarProyectos() {
 
 async function cargarProyectoDatos() {
   try {
-    const [documentos, instancias, perfil, ambientes, eventos, ocr] = await Promise.all([
+    const [documentos, instancias, perfil, ambientes, eventos, ocr, hallazgos] = await Promise.all([
       api(`incremental/proyectos/${proyectoAbierto}/documentos`),
       api(`incremental/proyectos/${proyectoAbierto}/instancias`),
       api(`incremental/proyectos/${proyectoAbierto}/perfil`),
       api(`incremental/proyectos/${proyectoAbierto}/ambientes`),
       api(`incremental/proyectos/${proyectoAbierto}/eventos`),
       api("incremental/ocr"),
+      api(`incremental/proyectos/${proyectoAbierto}/hallazgos`),
     ]);
-    proyectoDatos = { documentos, instancias, perfil, ambientes, eventos, ocr };
+    proyectoDatos = { documentos, instancias, perfil, ambientes, eventos, ocr, hallazgos };
     for (const id of Object.keys(lecturas)) delete lecturas[id];
     avisar(""); dibujar();
   } catch (x) { avisar(x.message); }
@@ -170,7 +171,73 @@ const EVENTOS = {
   instancia_descartada: "Mueble descartado", despiece_generado: "Despiece generado",
   vista_corregida: "Vista corregida", vista_confirmada: "Vista confirmada",
   asociacion_confirmada: "Dos vistas son del mismo mueble", asociacion_rechazada: "Dos vistas no son del mismo mueble",
+  hallazgo_resuelto: "Hallazgo revisado", instancia_modificada: "Medidas de un mueble cambiadas por una versión nueva",
 };
+
+// Estados de §8.1 en palabras del taller. "decidir": necesita que alguien elija; si no, solo confirmar.
+const HALLAZGO = {
+  CONFLICT: { texto: "Conflicto", clase: "conflicto", decidir: true },
+  MODIFIED: { texto: "Cambió", clase: "conflicto", decidir: true },
+  POSSIBLE_DUPLICATE: { texto: "¿Repetido?", clase: "supuesto", decidir: true },
+  UNRESOLVED: { texto: "Sin identificar", clase: "supuesto", decidir: true },
+  NEW: { texto: "Mueble nuevo", clase: "leido", decidir: false },
+  MATCHED_EXISTING: { texto: "Ya estaba", clase: "leido", decidir: false },
+};
+const DECISION = { mismo: "es el mismo mueble", distinto: "es otro mueble", descartar: "no es un mueble" };
+const DIMENSION = { ancho: "ancho", alto: "alto", prof: "profundidad" };
+
+function atributosHallazgo(a) {
+  const dims = Object.entries(a.dimensiones || {}).map(([k, v]) => `${DIMENSION[k] || k} ${v} mm`);
+  return [a.codigo && `código ${esc(a.codigo)}`, a.ubicacion && esc(a.ubicacion), a.ambiente && `ambiente ${esc(a.ambiente)}`,
+    a.tipo_mueble && esc(a.tipo_mueble), ...dims.map(esc)].filter(Boolean).join(" · ") || "sin datos para identificarlo";
+}
+
+function vistaHallazgo(h) {
+  const e = HALLAZGO[h.estado] || { texto: h.estado, clase: "supuesto" };
+  const pendiente = h.estado_revision === "pendiente";
+  const origen = `${esc(h.documento)} · página ${h.pagina ?? "—"}` +
+    (h.vistas.length ? ` · ${h.vistas.map((v) => esc(v.rotulo || v.tipo)).join(", ")}` : "");
+  const mueble = h.instancia || h.instancia_existente;
+  // Solo se ofrece unir con muebles que se parecen en algo (o el que eligió el programa); el resto se
+  // nombra en una línea, para que se vea con qué se comparó sin invitar a unir por error.
+  const otras = h.comparaciones.filter((c) => c.instancia_id !== h.instancia_id);
+  const parecidas = otras.filter((c) => c.puntaje > 0 || c.instancia_id === h.instancia_existente_id);
+  const descartadas = otras.filter((c) => !parecidas.includes(c));
+  const elegida = (c) => c.instancia_id === h.instancia_existente_id;
+  const listaComparaciones = (parecidas.length ? `<ul>${parecidas.map((c) => `<li>
+      <strong>${esc(c.nombre || "mueble " + c.instancia_id)}</strong> <span class="suave">puntaje ${c.puntaje}</span>
+      ${c.a_favor.length ? `<br><span class="suave">a favor:</span> ${c.a_favor.map(esc).join("; ")}` : ""}
+      ${c.en_contra.length ? `<br><span class="suave">en contra:</span> ${c.en_contra.map(esc).join("; ")}` : ""}
+      ${h.estado === "MODIFIED" && elegida(c) && c.cambios.length ? `<br><strong>Cambios:</strong> ${c.cambios.map((x) => `${esc(DIMENSION[x.dimension] || x.dimension)} ${x.antes} → ${x.despues} mm`).join(", ")}` : ""}
+      ${pendiente ? ` ${boton("hallazgomismo", `${h.id}/${c.instancia_id}`, h.estado === "MODIFIED" && elegida(c) ? "Aceptar el cambio" : "Es este mismo mueble")}` : ""}
+    </li>`).join("")}</ul>` : "") +
+    (descartadas.length ? `<p class="suave">Comparado también con ${descartadas.map((c) => `${esc(c.nombre || "mueble " + c.instancia_id)} (${esc(c.en_contra[0] || "sin parecido")})`).join(", ")}.</p>` : "");
+  return `<section class="panel relleno hallazgo">
+    <p class="linea"><span class="etiqueta ${e.clase}">${esc(e.texto)}</span><span>${atributosHallazgo(h.atributos)}</span></p>
+    <p class="suave">${origen}${mueble ? ` · mueble: ${esc(mueble)}` : ""}</p>
+    <p>${esc(h.motivo)}</p>
+    ${h.conflictos.length ? `<p class="aviso">${h.conflictos.map(esc).join("<br>")}</p>` : ""}
+    ${listaComparaciones}
+    ${pendiente ? `<p class="linea">
+      ${h.estado === "NEW" || h.estado === "MATCHED_EXISTING" ? boton("hallazgook", h.id, "Está bien") : ""}
+      ${h.estado === "NEW" ? "" : boton("hallazgodistinto", h.id, h.estado === "UNRESOLVED" ? "Es un mueble: crearlo" : "Es otro mueble")}
+      ${boton("hallazgodescartar", h.id, "No es un mueble")}</p>`
+    : `<p class="suave">Revisado: ${esc(DECISION[h.decision] || h.decision)}${h.decision_motivo ? ` (${esc(h.decision_motivo)})` : ""} · ${esc((h.revisado || "").replace("T", " ").slice(0, 16))}</p>`}
+  </section>`;
+}
+
+function vistaBandeja(hallazgos) {
+  if (!hallazgos.length) return "";
+  const pendientes = hallazgos.filter((h) => h.estado_revision === "pendiente");
+  const decidir = pendientes.filter((h) => HALLAZGO[h.estado]?.decidir);
+  const confirmar = pendientes.filter((h) => !HALLAZGO[h.estado]?.decidir);
+  const resueltos = hallazgos.filter((h) => h.estado_revision !== "pendiente");
+  return `<h2>Bandeja de revisión</h2>
+    <p class="suave">Lo que el programa encontró en cada plano y con qué mueble lo relacionó. Nada se une, se borra ni se aprueba sin tu decisión; los conflictos y los cambios de medidas bloquean el despiece hasta que los revises.</p>
+    ${decidir.length ? `<h3>Necesitan tu decisión (${decidir.length})</h3>${decidir.map(vistaHallazgo).join("")}` : ""}
+    ${confirmar.length ? `<h3>Para confirmar (${confirmar.length})</h3>${confirmar.map(vistaHallazgo).join("")}` : ""}
+    ${resueltos.length ? `<details><summary class="boton">Ya revisados (${resueltos.length})</summary>${resueltos.map(vistaHallazgo).join("")}</details>` : ""}`;
+}
 
 function vistaHistorial(eventos) {
   const detalle = (o) => Object.entries(o).filter(([, v]) => typeof v !== "object" || v === null)
@@ -198,6 +265,7 @@ function vistaInstancias(instancias, ambientes) {
       <p class="linea"><strong>${esc(i.nombre || "Mueble sin nombre")}</strong>
         <span class="etiqueta ${i.estado === "confirmada" ? "leido" : "supuesto"}">${esc(i.estado)}</span></p>
       ${activa ? selectorAmbiente(i, ambientes) : ""}
+      ${activa && i.bloqueos.length ? `<p class="aviso"><strong>No se puede generar el despiece:</strong><br>${i.bloqueos.map((b) => esc(b.texto)).join("<br>")}<br>Resolvelo en la bandeja de revisión.</p>` : ""}
       ${i.vistas.length ? `<p class="suave">Vistas: ${i.vistas.map((v) => `${nombreVista(v)} (${v.relacion === "origen" ? "de donde salió" : "asociada"})`).join(", ")}</p>` : ""}
       ${i.candidatos.length ? `<div class="aviso"><strong>¿Es el mismo mueble que...?</strong>
         <ul>${i.candidatos.map((c) => `<li>${esc(c.otra.nombre || "otro mueble detectado")}
@@ -213,12 +281,12 @@ function vistaInstancias(instancias, ambientes) {
 
 function vistaProyecto() {
   const p = proyectos.find((x) => x.id === proyectoAbierto);
-  const { documentos, instancias, perfil, ambientes, eventos, ocr } = proyectoDatos;
+  const { documentos, instancias, perfil, ambientes, eventos, ocr, hallazgos } = proyectoDatos;
   const lineaOcr = ocr.disponible ? `OCR: ${esc(ocr.version)} (${esc(ocr.idiomas.join(", "))}), en esta PC.`
     : `OCR no disponible: ${esc(ocr.motivo)}`;
   return `<p class="linea">${boton("volverproyectos", 1, "Volver a proyectos")}<span>${esc(p ? p.nombre : "")}</span></p>
     <p class="suave">${lineaOcr}</p>
-    ${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaPerfil(perfil)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
+    ${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaPerfil(perfil)}${vistaBandeja(hallazgos)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
 }
 
 document.addEventListener("click", async (e) => {
@@ -231,9 +299,13 @@ document.addEventListener("click", async (e) => {
     try {
       const r = await api(`incremental/documentos/${d.procesardoc}/procesar`, {});
       await cargarProyectoDatos();
-      const sinOcr = r.resumen.paginas_sin_ocr ? ` ${r.resumen.paginas_sin_ocr} páginas con imágenes no se pudieron leer por OCR.` : "";
+      const s = r.resumen;
+      const sinOcr = s.paginas_sin_ocr ? ` ${s.paginas_sin_ocr} páginas con imágenes no se pudieron leer por OCR.` : "";
+      const releidas = s.paginas_releidas ? ` ${s.paginas_releidas} páginas se volvieron a leer con la versión nueva del programa (lo leído antes quedó guardado).` : "";
+      const encontrados = Object.entries(s.hallazgos || {}).map(([k, n]) => `${n} ${(HALLAZGO[k]?.texto || k).toLowerCase()}`).join(", ");
       return avisar(r.errores.length ? `Procesado con avisos: ${r.errores.map((x) => `página ${x.pagina}: ${x.error}`).join("; ")}`
-        : `Procesado: ${r.resumen.observaciones} datos y ${r.resumen.medidas} medidas encontrados, ${r.resumen.vistas} vistas, ${r.resumen.asociaciones} asociaciones de vistas para revisar, ${r.resumen.instancias_nuevas} muebles nuevos, ${r.resumen.candidatos} para revisar.${sinOcr}`, "ok");
+        : `Procesado: ${s.observaciones} datos y ${s.medidas} medidas encontrados, ${s.vistas} vistas, ${s.asociaciones} asociaciones de vistas para revisar. ` +
+          (encontrados ? `En la bandeja: ${encontrados}.` : "Nada nuevo para revisar: las páginas no cambiaron.") + releidas + sinOcr, "ok");
     } catch (x) { return avisar(x.message); }
   }
   if (d.verlectura) {
@@ -248,6 +320,23 @@ document.addEventListener("click", async (e) => {
       else await api(`incremental/asociaciones/${id}/resolver`, { decision: d.confirmarasociacion ? "confirmar" : "rechazar" });
       await recargarLectura(documento);
       return avisar(d.confirmarvista ? "Vista confirmada." : "Decisión guardada en el historial.", "ok");
+    } catch (x) { return avisar(x.message); }
+  }
+  if (d.hallazgomismo || d.hallazgook || d.hallazgodistinto || d.hallazgodescartar) {
+    let id, cuerpo;
+    if (d.hallazgomismo) { const [h, i] = d.hallazgomismo.split("/"); id = h; cuerpo = { decision: "mismo", instancia_id: Number(i) }; }
+    else if (d.hallazgook) {
+      const h = proyectoDatos.hallazgos.find((x) => x.id === Number(d.hallazgook));
+      id = d.hallazgook; cuerpo = h.estado === "NEW" ? { decision: "distinto" } : { decision: "mismo", instancia_id: h.instancia_id || h.instancia_existente_id };
+    } else if (d.hallazgodistinto) { id = d.hallazgodistinto; cuerpo = { decision: "distinto" }; }
+    else {
+      if (!window.confirm("¿Seguro que esto no es un mueble? Queda registrado y no se borra nada.")) return;
+      id = d.hallazgodescartar; cuerpo = { decision: "descartar" };
+    }
+    try {
+      await api(`incremental/hallazgos/${id}/resolver`, cuerpo);
+      await cargarProyectoDatos();
+      return avisar("Decisión guardada en el historial.", "ok");
     } catch (x) { return avisar(x.message); }
   }
   if (d.confirmarinstancia) {
