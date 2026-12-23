@@ -98,9 +98,9 @@ Clasificación de cada hallazgo: **C** = confirmado (con una prueba ejecutada o 
 | 4 | Las páginas se comparan por número: si se reordenan, se tratan como modificadas | C (código) | §21 | Fase 4 |
 | 5 | La huella de página depende del render de pypdfium2 | P | §8.3 | versión fijada en 0.5; rediseño en Fase 4 |
 | 6 | No existen los estados NEW, MATCHED_EXISTING, MODIFIED, CONFLICT ni UNRESOLVED | C | §8.1 | Fase 4 |
-| 7 | Las medidas no tienen `original_unit`, `source_type` ni `review_status` | C | §16 | Fase 2 |
-| 8 | Solo se reconocen cotas en metros con dos decimales; no se detecta la escala | C | §6.2 | Fase 2 |
-| 9 | No hay OCR ni clasificación de vistas; las posiciones están en % de la página | C | §6.2, §7 | Fases 2 y 3 |
+| 7 | Las medidas no tienen `original_unit`, `source_type` ni `review_status` | C | §16 | **Resuelto en Fase 2** (tabla `medidas`) |
+| 8 | Solo se reconocen cotas en metros con dos decimales; no se detecta la escala | C | §6.2 | **Resuelto en Fase 2** (mm/cm/m con unidad original; la escala se registra, no se usa para medir) |
+| 9 | No hay OCR ni clasificación de vistas; las posiciones están en % de la página | C | §6.2, §7 | OCR y coordenadas PDF: **resuelto en Fase 2**. Vistas: Fase 3 |
 | 10 | Valores constructivos fijos en `desarme.py` y `biblioteca.py` (holgura de 26 mm, junta de 2 mm, fondo de 3 mm, espesor de 18 mm, tabla de bisagras, estante a P−20, tornillos) | C | §10, §11 | Fase 5 |
 | 11 | No existen ambientes, componentes, piezas, catálogo de herrajes, `change_events` ni `approvals` | C | §5, §14 | Fases 1, 5 y 6 |
 | 12 | El único estado de receta es "borrador" | C | §9, §16 | Fase 6 |
@@ -113,6 +113,7 @@ Clasificación de cada hallazgo: **C** = confirmado (con una prueba ejecutada o 
 | 19 | (Surge con la Fase 0.5) Si la app se abre con una base de una versión más nueva, se niega a abrirla pero el mensaje no se ve en la ventana | C | robustez | **Resuelto en Fase 1** |
 | 20 | El criterio "mismo ambiente" del puntaje de coincidencias nunca suma: la observación de ambiente se guarda sin instancia y `_atributos()` solo lee observaciones con instancia | C (probado) | §8.2 | Fase 4 (rehacer el puntaje) |
 | 21 | Se podía subir una versión nueva de un documento ya superado, lo que dejaba dos "últimas versiones" en la misma cadena | C (código) | §9 | **Resuelto en Fase 1** |
+| 22 | Las páginas procesadas con una versión anterior del motor no se vuelven a leer al actualizarlo (quedan sin clasificar y sin medidas con procedencia) | C (código) | §8.2 | Fase 4 (reprocesar por versión de motor) |
 
 ## 7. Compatibilidad: lo que no se puede perder
 

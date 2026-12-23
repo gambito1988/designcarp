@@ -23,6 +23,8 @@ CONFIG_INICIAL = {
     # MuebleIA: puntaje mínimo y pesos de generar_candidatos() (ver incremental.py), ajustables sin tocar código
     "incremental_puntaje_minimo": "40", "incremental_peso_fingerprint": "50", "incremental_peso_ambiente": "15",
     "incremental_peso_tipo": "15", "incremental_peso_dimension_cerca": "7", "incremental_peso_dimension_lejos": "10",
+    # OCR (muebleia/ocr): 'auto' usa Tesseract si está instalado en la PC; 'ninguno' lo desactiva
+    "ocr_motor": "auto",
 }
 
 

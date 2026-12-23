@@ -12,9 +12,9 @@
 | 0 Auditoría | inspección, pruebas, mapa de módulos | `docs/AUDIT_REPORT.md`, `ARCHITECTURE.md`, este archivo | informe reproducible | ✅ |
 | 0.5 Bases | migraciones numeradas con copia previa; pytest; pruebas aisladas de la carpeta real; dependencias con versión fija; `.gitignore` | `db.py`, `migraciones/`, `tests/`, `pytest.ini`, `scripts/verificar_migracion.py`, `requirements*.txt` | migrar una copia de la base real conserva todas las filas | ✅ |
 | 1 Proyecto/documento | ambientes (`rooms`); JPG/PNG en Proyectos; límite de páginas; error legible al borrar un plano vinculado; `change_events`; error de versión visible en la ventana; marcar como hipótesis el ejemplo Rodríguez Peña | `incremental.py`, `planos.py`, `migraciones/m002_*`, `muebleia/domain` | pruebas de carga, versión y borrado; original inmutable | ✅ |
-| 2 Pipeline PDF | clasificar páginas (vectorial / escaneada / mixta); texto con coordenadas PDF; cotas en mm, cm y m con unidad original; escala; OCR intercambiable; medida según §16 | `muebleia/pdf`, `muebleia/ocr`, `normalizador.py` | fixture vectorial y escaneado dan hallazgos trazables | pendiente |
+| 2 Pipeline PDF | clasificar páginas (vectorial / escaneada / mixta); texto con coordenadas PDF; cotas en mm, cm y m con unidad original; escala; OCR intercambiable; medida según §16 | `muebleia/pdf`, `muebleia/ocr`, `normalizador.py` | fixture vectorial y escaneado dan hallazgos trazables | ✅ |
 | 3 Vistas | límites de cada vista (agregar sin cambiar `geometria.py`); clasificar vistas; asociar vistas a un mueble | `geometria.py`, `muebleia/recognition` | varias vistas de un mueble quedan agrupadas, a revisar | pendiente |
-| 4 Incremental | estados de §8.1; adjuntar a un mueble existente; comparar páginas por contenido y no por número; una transacción por proceso; criterio de ambiente del puntaje (auditoría #20) | `incremental.py` | los casos de documentos de §21 pasan | pendiente |
+| 4 Incremental | estados de §8.1; adjuntar a un mueble existente; comparar páginas por contenido y no por número; una transacción por proceso; criterio de ambiente del puntaje (auditoría #20); reprocesar páginas leídas con un motor anterior (#22) | `incremental.py` | los casos de documentos de §21 pasan | pendiente |
 | 5 Reglas/catálogos | `ConstructionRuleSet` versionado; catálogos de herrajes y de cantos; valores fijos pasan a "sin confirmar" | `muebleia/rules`, `desarme.py`, `biblioteca.py` | cambiar espesor o herraje recalcula y registra la versión de reglas | pendiente |
 | 6 Recetas | revisiones DRAFT→RELEASED; bloqueos; aprobaciones; snapshot inmutable; presupuesto vinculado a una revisión | `muebleia/recipes`, `muebleia/validation` | no se libera una receta con BLOCKER | pendiente |
 | 7 Editor 2D | capas de evidencia, árbol del proyecto, corrección con vista previa | `web/` | una corrección recalcula y conserva de dónde salió el dato | pendiente |
@@ -34,6 +34,6 @@
 
 ## Decisiones pendientes del usuario
 
-1. OCR: ¿Tesseract opcional (propuesto) o incluido en el instalador?
+1. ~~OCR~~: **decidido** — Tesseract opcional, instalado aparte (implementado en la Fase 2).
 2. Valores fijos de `desarme.py`: ¿conservarlos como "sin confirmar" con bloqueo para fabricación (propuesto)?
 3. ¿Hay PDFs anonimizables (escaneados, con varias vistas, con cotas contradictorias) para usar como fixtures?

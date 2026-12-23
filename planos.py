@@ -95,27 +95,44 @@ def imagen_a_pdf(contenido):
 def preparar(contenido):
     """Valida un archivo subido y lo deja listo para guardar.
 
-    Devuelve (pdf, original, formato, paginas): pdf es lo que se procesa; original son los bytes
-    de la imagen tal como llegó (None si ya era un PDF); formato es 'pdf', 'png' o 'jpg'.
+    Devuelve (pdf, original, formato, paginas, metadatos): pdf es lo que se procesa; original son
+    los bytes de la imagen tal como llegó (None si ya era un PDF); formato es 'pdf', 'png' o 'jpg';
+    metadatos describe el archivo original (§6.1).
     El tipo se decide por los primeros bytes del archivo, nunca por el nombre."""
-    original, formato = None, "pdf"
+    original, formato, metadatos = None, "pdf", {}
     if contenido.startswith((b"\xff\xd8\xff", b"\x89PNG")):
         formato = "png" if contenido.startswith(b"\x89PNG") else "jpg"
+        metadatos = metadatos_imagen(contenido)
         original, contenido = contenido, imagen_a_pdf(contenido)
     if not contenido.startswith(b"%PDF"):
         raise Error("Tiene que ser un PDF, JPG o PNG.")
     with CANDADO:
         try:
             doc = pdfium.PdfDocument(contenido)
-            paginas = len(doc)
-            doc.close()
+            try:
+                paginas = len(doc)
+                if formato == "pdf":
+                    metadatos = {"version_pdf": doc.get_version(),
+                                 "info": {k: str(v)[:300] for k, v in doc.get_metadata_dict(skip_empty=True).items()}}
+            finally:
+                doc.close()
         except pdfium.PdfiumError:
             raise Error("El PDF está dañado o tiene contraseña.")
     if not paginas:
         raise Error("El PDF no tiene páginas.")
     if paginas > MAX_PAGINAS:
         raise Error(f"El PDF tiene {paginas} páginas; el máximo es {MAX_PAGINAS}. Dividilo en partes.")
-    return contenido, original, formato, paginas
+    return contenido, original, formato, paginas, metadatos
+
+
+def metadatos_imagen(contenido):
+    try:
+        foto = Image.open(io.BytesIO(contenido))
+        dpi = foto.info.get("dpi")
+        return {"ancho_px": foto.width, "alto_px": foto.height, "modo": foto.mode,
+                "dpi": [round(float(v), 1) for v in dpi] if dpi else None}
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise Error("La imagen está dañada.")
 
 
 def guardar_archivos(pdf, original, formato):
@@ -143,7 +160,7 @@ def subir():
         raise Error("No se pudo leer el archivo.")
     if len(contenido) > 20 * 1024 * 1024:
         raise Error("El archivo supera los 20 MB.")
-    pdf, original, formato, paginas = preparar(contenido)
+    pdf, original, formato, paginas, _ = preparar(contenido)
     archivo = guardar_archivos(pdf, original, formato)
     nuevo = insertar("planos", nombre=str(f.get("nombre") or "plano.pdf")[:150], archivo=archivo,
                      paginas=paginas, subido=date.today().isoformat())

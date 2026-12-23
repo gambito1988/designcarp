@@ -20,11 +20,12 @@ import geometria
 import normalizador
 from db import Error, actualizar, config, db, fila, filas, insertar, numero, texto
 from detector import analizar
-from muebleia import eventos
+from muebleia import eventos, ocr
+from muebleia.pdf import pagina as lectura_pdf
 from planos import CANDADO, CARPETA, borrar_archivos, cotas, guardar_archivos, pagina_de, preparar, texto_de
 
 rutas = Blueprint("incremental", __name__, url_prefix="/api/incremental")
-VERSION_MOTOR = "1.0.0"
+VERSION_MOTOR = "1.1.0"  # 1.1.0: lectura de página de la Fase 2 (tipo, cotas con unidad, escala, OCR)
 # Perfil constructivo por defecto cuando el proyecto no tiene uno propio (ver perfil_de()).
 # espesor/luz/retiro en mm; fondo en décimas de mm (el mismo /10 que ya usa desarme.ver()).
 PERFIL_DEFAULT = {"espesor": 18, "luz": 3, "retiro": 0, "fondo": 30}
@@ -62,7 +63,7 @@ def registrar_documento(proyecto_id, contenido, nombre_original, reemplaza_docum
     existente = filas("SELECT id FROM documentos WHERE proyecto_id=? AND hash_sha256=?", proyecto_id, hash_sha256)
     if existente:
         return {"id": existente[0]["id"], "duplicado": True}
-    pdf, original, formato, paginas_total = preparar(contenido)
+    pdf, original, formato, paginas_total, metadatos = preparar(contenido)
     # Todas las validaciones que pueden fallar se hacen antes de crear el archivo
     # y la fila legacy. Así una referencia de versión inválida no deja residuos.
     anterior, version, cadena_id = None, 1, 0
@@ -79,7 +80,8 @@ def registrar_documento(proyecto_id, contenido, nombre_original, reemplaza_docum
         did = insertar("documentos", proyecto_id=proyecto_id, plano_id_legacy=plano_id,
                        nombre_original=nombre, hash_sha256=hash_sha256, tamano_bytes=len(contenido),
                        version_documento=version, cadena_id=cadena_id, reemplaza_documento_id=reemplaza_documento_id,
-                       estado="activo", subido=date.today().isoformat(), formato_original=formato)
+                       estado="activo", subido=date.today().isoformat(), formato_original=formato,
+                       metadatos_json=json.dumps(metadatos, ensure_ascii=False))
         if not cadena_id:  # primer documento de una cadena: la cadena es él mismo
             actualizar("documentos", did, cadena_id=did)
         descripcion = {"nombre": nombre, "version": version, "formato": formato, "paginas": paginas_total,
@@ -146,6 +148,8 @@ def heredar_analisis(pagina_id, pagina_anterior_id, procesamiento_id):
     original, pero la nueva página queda vinculada a las mismas instancias y se puede
     revisar como parte de la versión actual del documento.
     """
+    anterior = fila("SELECT * FROM paginas WHERE id=?", pagina_anterior_id)
+    actualizar("paginas", pagina_id, **{k: anterior[k] for k in COLUMNAS_LECTURA})
     vistas = {}
     for vista in filas("SELECT * FROM vistas WHERE pagina_id=? ORDER BY id", pagina_anterior_id):
         vistas[vista["id"]] = insertar(
@@ -159,11 +163,18 @@ def heredar_analisis(pagina_id, pagina_anterior_id, procesamiento_id):
             valor_json=observacion["valor_json"], bounding_box=observacion["bounding_box"],
             confianza=observacion["confianza"], origen=observacion["origen"],
             procesamiento_id=procesamiento_id, creado=datetime.now().isoformat())
+        nuevas_evidencias = {}
         for evidencia in filas("SELECT * FROM evidencias WHERE observacion_id=? ORDER BY id", observacion["id"]):
-            insertar("evidencias", observacion_id=oid, documento_id=evidencia["documento_id"],
-                     pagina_id=evidencia["pagina_id"], metodo=evidencia["metodo"],
-                     bounding_box=evidencia["bounding_box"], valor_original=evidencia["valor_original"],
-                     confianza=evidencia["confianza"], creado=datetime.now().isoformat())
+            nuevas_evidencias[evidencia["id"]] = insertar(
+                "evidencias", observacion_id=oid, documento_id=evidencia["documento_id"],
+                pagina_id=evidencia["pagina_id"], metodo=evidencia["metodo"],
+                bounding_box=evidencia["bounding_box"], valor_original=evidencia["valor_original"],
+                confianza=evidencia["confianza"], bbox_pdf=evidencia["bbox_pdf"], creado=datetime.now().isoformat())
+        for m in filas("SELECT * FROM medidas WHERE observacion_id=? ORDER BY id", observacion["id"]):
+            # la medida se copia con su estado de revisión: si alguien ya la revisó, sigue revisada
+            insertar("medidas", **{**{k: m[k] for k in m if k not in ("id", "observacion_id", "evidencia_id", "creado")},
+                                   "observacion_id": oid, "evidencia_id": nuevas_evidencias.get(m["evidencia_id"]),
+                                   "creado": datetime.now().isoformat()})
         cantidad += 1
     return cantidad
 
@@ -365,18 +376,41 @@ def _vincular_instancia(proyecto_id, observacion, ambiente, resumen):
     return iid
 
 
+COLUMNAS_LECTURA = ("tipo_contenido", "ancho_pt", "alto_pt", "transformacion_json", "metricas_json", "ocr_json",
+                    "texto_ocr")
+
+
+def _guardar_observacion(o, pagina_id, documento_id, vista_id, instancia_id, proc_id):
+    """Observación + su evidencia + sus medidas (§16), en la transacción en curso."""
+    caja = json.dumps(o["bounding_box"]) if o["bounding_box"] else ""
+    oid = insertar("observaciones", pagina_id=pagina_id, vista_id=vista_id if o["metodo"] == "geometria" else None,
+                   instancia_id=instancia_id, tipo=o["tipo"], valor_json=json.dumps(o["valor"], ensure_ascii=False),
+                   bounding_box=caja, confianza=o["confianza"], origen=o["metodo"], procesamiento_id=proc_id,
+                   creado=datetime.now().isoformat())
+    eid = insertar("evidencias", observacion_id=oid, documento_id=documento_id, pagina_id=pagina_id,
+                   metodo=o["metodo"], bounding_box=caja, valor_original=json.dumps(o["valor"], ensure_ascii=False),
+                   confianza=o["confianza"], bbox_pdf=json.dumps(o["bbox_pdf"]) if o.get("bbox_pdf") else "",
+                   creado=datetime.now().isoformat())
+    for m in o.get("medidas", []):
+        insertar("medidas", observacion_id=oid, evidencia_id=eid, creado=datetime.now().isoformat(), **m)
+    return len(o.get("medidas", []))
+
+
 def procesar_documento(documento_id):
     """Idempotente: una página ya procesada, o igual a su versión anterior, no vuelve a analizarse."""
     d = fila("SELECT * FROM documentos WHERE id=?", documento_id)
     plano = fila("SELECT * FROM planos WHERE id=?", d["plano_id_legacy"])
     extraer_paginas(documento_id)
     clasificacion = clasificar_paginas(documento_id)
+    motor_ocr = ocr.motor(config().get("ocr_motor", "auto"))
     proc_id = insertar("procesamientos", documento_id=documento_id, version_motor=VERSION_MOTOR,
                        iniciado=datetime.now().isoformat(), finalizado=None, resumen_json="{}", errores_json="[]",
                        estado="en_curso")
     db().commit()
     resumen = {"paginas_nuevas": 0, "paginas_modificadas": 0, "paginas_sin_cambios": 0,
-              "observaciones": 0, "observaciones_heredadas": 0, "instancias_nuevas": 0, "candidatos": 0}
+               "observaciones": 0, "observaciones_heredadas": 0, "instancias_nuevas": 0, "candidatos": 0,
+               "medidas": 0, "paginas_por_tipo": {}, "paginas_sin_ocr": 0, "paginas_con_ocr": 0,
+               "ocr": motor_ocr.estado()}
     errores = []
     for p in filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id):
         ya_procesada = p["estado_procesamiento"] == "procesada"
@@ -391,13 +425,33 @@ def procesar_documento(documento_id):
             continue
         resumen["paginas_nuevas" if estado == "nueva" else "paginas_modificadas"] += 1
         try:
-            resultado_det = pagina_de(plano["id"], p["numero"], lambda pg: analizar(texto_de(pg)))
-            cotas_pag = pagina_de(plano["id"], p["numero"], cotas)
+            def leer(pg):
+                try:
+                    return texto_de(pg), lectura_pdf.analizar_pagina(pg, motor_ocr)
+                except Error:
+                    raise
+                except Exception as e:  # PDF con una estructura que PDFium no puede recorrer
+                    raise Error(f"No se pudo leer la página: {e}")
+            texto_digital, analisis = pagina_de(plano["id"], p["numero"], leer)
+            # el detector de muebles lee el texto digital (igual que antes) y, si hubo OCR, también ese texto
+            resultado_det = analizar(texto_digital + ("\n" + analisis["texto_ocr"] if analisis["texto_ocr"] else ""))
+            cotas_pag = pagina_de(plano["id"], p["numero"], cotas)  # geometria.leer sigue usando planos.cotas()
             try:
                 with CANDADO:
                     lectura_geom = geometria.leer(CARPETA / plano["archivo"], p["numero"], cotas_pag)
             except Exception:  # la mayoría de páginas no cumplen el mínimo que exige geometria.leer
                 lectura_geom = None
+            actualizar("paginas", p["id"], tipo_contenido=analisis["tipo_contenido"],
+                       ancho_pt=analisis["tamano_pt"][0], alto_pt=analisis["tamano_pt"][1],
+                       transformacion_json=json.dumps(analisis["transformacion"]),
+                       metricas_json=json.dumps(analisis["metricas"]), ocr_json=json.dumps(analisis["ocr"]),
+                       texto_ocr=analisis["texto_ocr"])
+            tipos = resumen["paginas_por_tipo"]
+            tipos[analisis["tipo_contenido"]] = tipos.get(analisis["tipo_contenido"], 0) + 1
+            if analisis["ocr"]["estado"] == "aplicado":
+                resumen["paginas_con_ocr"] += 1
+            elif analisis["ocr"]["estado"] in ("no_disponible", "error"):
+                resumen["paginas_sin_ocr"] += 1
             # Fase 4: una "vista" por página, ligada a lo que diga geometria.leer (toda la página,
             # porque geometria.py no expone los límites de cada zona INTERIOR/EXTERIOR/PLANTA fuera
             # de sí mismo, y no se lo modifica para no arriesgar su comportamiento ya probado).
@@ -406,19 +460,9 @@ def procesar_documento(documento_id):
                                 bounding_box=json.dumps([0, 0, 100, 100]),
                                 confianza=90 if lectura_geom else 30, creado=datetime.now().isoformat())
             ambiente = resultado_det.get("ambiente") if not resultado_det.get("general") else None
-            for o in normalizador.normalizar_pagina(resultado_det, cotas_pag, lectura_geom, p["numero"]):
+            for o in normalizador.normalizar_analisis(resultado_det, analisis, lectura_geom, p["numero"]):
                 instancia_id = _vincular_instancia(d["proyecto_id"], o, ambiente, resumen)
-                oid = insertar("observaciones", pagina_id=p["id"],
-                               vista_id=vista_id if o["metodo"] == "geometria" else None,
-                               instancia_id=instancia_id,
-                               tipo=o["tipo"], valor_json=json.dumps(o["valor"]),
-                               bounding_box=json.dumps(o["bounding_box"]) if o["bounding_box"] else "",
-                               confianza=o["confianza"], origen=o["metodo"], procesamiento_id=proc_id,
-                               creado=datetime.now().isoformat())
-                insertar("evidencias", observacion_id=oid, documento_id=documento_id, pagina_id=p["id"],
-                        metodo=o["metodo"], bounding_box=json.dumps(o["bounding_box"]) if o["bounding_box"] else "",
-                        valor_original=json.dumps(o["valor"]), confianza=o["confianza"],
-                        creado=datetime.now().isoformat())
+                resumen["medidas"] += _guardar_observacion(o, p["id"], documento_id, vista_id, instancia_id, proc_id)
                 resumen["observaciones"] += 1
             actualizar("paginas", p["id"], estado_procesamiento="procesada", procesado=datetime.now().isoformat())
         except Error as e:
@@ -648,3 +692,39 @@ def asignar_ambiente(instancia_id):
 def listar_eventos(proyecto_id):
     fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
     return jsonify(eventos.del_proyecto(proyecto_id))
+
+
+# --- lectura de documentos (Fase 2) ---
+
+@rutas.get("/ocr")
+def estado_ocr():
+    """Qué motor de OCR se va a usar y por qué (instalado, versión, idiomas o motivo si no está)."""
+    return jsonify(ocr.motor(config().get("ocr_motor", "auto")).estado())
+
+
+@rutas.get("/documentos/<int:documento_id>/lectura")
+def lectura_documento(documento_id):
+    """Lo que se leyó de cada página: tipo, OCR, escalas, avisos y todas las medidas con su procedencia."""
+    d = fila("SELECT * FROM documentos WHERE id=?", documento_id)
+    paginas = []
+    for p in filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id):
+        obs = filas("""SELECT tipo, valor_json FROM observaciones WHERE pagina_id=? AND tipo IN ('escala','aviso',
+                       'unidad_declarada') ORDER BY id""", p["id"])
+        paginas.append({"numero": p["numero"], "estado": p["estado_procesamiento"],
+                        "tipo_contenido": p["tipo_contenido"], "tamano_pt": [p["ancho_pt"], p["alto_pt"]],
+                        "metricas": json.loads(p["metricas_json"]), "ocr": json.loads(p["ocr_json"]),
+                        "escalas": [json.loads(o["valor_json"]) for o in obs if o["tipo"] == "escala"],
+                        "unidades": [json.loads(o["valor_json"]) for o in obs if o["tipo"] == "unidad_declarada"],
+                        "avisos": [json.loads(o["valor_json"]) for o in obs if o["tipo"] == "aviso"]})
+    medidas = filas("""SELECT m.*, p.numero AS pagina, o.tipo AS observacion, o.bounding_box, o.valor_json,
+                              e.bbox_pdf FROM medidas m
+                       JOIN observaciones o ON o.id=m.observacion_id JOIN paginas p ON p.id=o.pagina_id
+                       LEFT JOIN evidencias e ON e.id=m.evidencia_id
+                       WHERE p.documento_id=? ORDER BY p.numero, m.id""", documento_id)
+    for m in medidas:
+        valor = json.loads(m.pop("valor_json"))
+        m["texto_original"] = valor.get("texto_original", m["valor_original"])
+        m["bounding_box"] = json.loads(m["bounding_box"]) if m["bounding_box"] else None
+        m["bbox_pdf"] = json.loads(m["bbox_pdf"]) if m["bbox_pdf"] else None
+    return jsonify({"documento": {k: d[k] for k in ("id", "nombre_original", "version_documento", "formato_original")}
+                    | {"metadatos": json.loads(d["metadatos_json"])}, "paginas": paginas, "medidas": medidas})

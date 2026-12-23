@@ -69,6 +69,21 @@ copia de seguridad fuera del disco.
 
 La vista del cliente no es una factura. Confirmar con un contador los datos legales y el IVA.
 
+## Lectura de planos y OCR (opcional)
+
+En **Proyectos**, al procesar un plano el programa:
+- clasifica cada página (vectorial, escaneada o mixta);
+- encuentra las cotas en mm, cm o m, con su unidad original y de dónde salió;
+- registra las escalas;
+- con "Ver lo leído", muestra todo lo que encontró.
+
+Toda medida queda **pendiente de revisión**.
+
+Para leer planos escaneados o fotos hace falta **Tesseract**, que se instala aparte y es gratuito:
+`winget install UB-Mannheim.TesseractOCR`. Si no está instalado, la app funciona igual y avisa qué páginas
+no pudo leer. Tesseract corre en la PC: las imágenes no se envían a ningún servicio externo. Para desactivarlo,
+en la tabla de configuración se cambia `ocr_motor` a `ninguno`.
+
 ## Copias de seguridad y recuperación
 
 - Cada vez que se abre, la app guarda `copias/designcarp-AAAA-MM-DD.db` (la última apertura del día).

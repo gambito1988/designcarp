@@ -1,6 +1,39 @@
 # CHANGELOG
 
-## [Sin publicar] — rama `muebleia/fase-1`
+## [Sin publicar] — rama `muebleia/fase-2`
+
+### Fase 2 — Lectura de PDF y OCR
+- **`muebleia/pdf`** (los pasos de la §6.2):
+  - clasifica cada página como vectorial, escaneada, mixta o vacía;
+  - extrae el texto digital con coordenadas PDF;
+  - convierte entre puntos PDF y píxeles en las 4 rotaciones (verificado contra pdfium);
+  - detecta cotas en mm, cm y m, conservando el valor y la unidad originales;
+  - detecta escalas y unidades declaradas en la hoja;
+  - informa conflictos: dos unidades declaradas (BLOCKER) y números ambiguos sin valor.
+- **`muebleia/ocr`:** OCR intercambiable.
+  - Tesseract es opcional: se usa si está instalado en la PC; si no, un motor nulo y la página queda con aviso.
+  - Solo se aplica dentro de las zonas de imagen, sin duplicar el texto digital.
+  - La confianza de una cota es la mínima de sus palabras, y las palabras con confianza baja generan aviso.
+  - Ajuste nuevo: `ocr_motor` (`auto` o `ninguno`).
+- **`muebleia/domain/medida.py`:** medida según la §16, con valor en mm, valor y unidad originales, origen de
+  la unidad, tipo de fuente, confianza y estado de revisión.
+- **Migración 003:**
+  - lectura de cada página en `paginas`;
+  - `evidencias.bbox_pdf`;
+  - `documentos.metadatos_json` (metadatos del PDF o de la imagen; inmutable);
+  - tabla `medidas`, cuyos valores no se pueden modificar.
+- **Procesamiento** (`incremental.py`, motor 1.1.0):
+  - guarda la lectura de cada página y una medida por cada cota;
+  - guarda también medidas VECTOR_DERIVED de lo que lee `geometria.py`;
+  - el texto leído por OCR también alimenta al detector de muebles;
+  - las páginas iguales heredan la lectura y las medidas, con su estado de revisión;
+  - una falla inesperada al leer una página queda como error de esa página, sin cortar el proceso.
+- **API nueva:** `GET /api/incremental/ocr` y `GET /api/incremental/documentos/<id>/lectura`.
+- **Interfaz:** estado del OCR y panel "Ver lo leído" por plano (captura en `docs/capturas/fase2-lectura.png`).
+- **Pruebas:** 41 nuevas, con PDFs sintéticos (`tests/pdf_sintetico.py`) y un Tesseract simulado
+  (`tests/fixtures/tesseract_falso.py`).
+
+## Fase 1 — rama `muebleia/fase-1`
 
 ### Fase 1 — Proyectos y documentos
 - **Migración 002:**

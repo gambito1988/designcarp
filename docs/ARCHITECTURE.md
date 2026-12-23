@@ -97,11 +97,39 @@ conjunto de reglas versionado, llamado "default de taller, sin confirmar".
 
 **Motivo:** no perder una función que ya se usa y, a la vez, cumplir "no inventar holguras" (§10 y §11).
 
-### D7. OCR intercambiable (Fase 2, propuesto)
+### D7. OCR intercambiable (implementado en la Fase 2; decidido por el usuario)
 
-Una interfaz de OCR con un motor nulo por defecto y Tesseract opcional, si está instalado en la PC.
+`muebleia/ocr` define dos motores:
+- **MotorNulo:** no reconoce nada. Se usa si Tesseract no está instalado o si el ajuste `ocr_motor` vale `ninguno`.
+- **MotorTesseract:** llama al programa `tesseract` de la PC. Se busca en `TESSERACT_CMD`, en el PATH y en las
+  carpetas habituales de Windows.
+
+**Cómo se llama a Tesseract:** la imagen se pasa por la entrada estándar (sin archivos temporales) y el
+resultado se lee en formato TSV, con `--psm 11` (texto disperso), en español e inglés si están instalados.
 
 **Motivo:** Tesseract es un programa externo y complica el instalador. Sin OCR, la app sigue funcionando
-igual que hoy: los planos escaneados quedan con medidas "a cargar".
+igual: las páginas escaneadas quedan con un aviso de "no se leyó".
 
-**Estado:** pendiente de confirmar.
+**Privacidad (§19):** la imagen nunca sale de la PC.
+
+### D8. Lectura de página (Fase 2)
+
+`muebleia/pdf` separa cada paso de la lectura en funciones puras que se pueden probar sueltas:
+
+| Módulo | Qué hace |
+|---|---|
+| `transformacion` | conversión exacta entre puntos PDF y píxeles en las 4 rotaciones, verificada contra pdfium |
+| `texto` | texto digital o de OCR, con la caja de cada carácter |
+| `clasificar` | tipo de página, con umbrales documentados |
+| `cotas` | cotas, escalas y unidades declaradas |
+| `pagina` | orquesta los pasos anteriores |
+
+**Reglas para las medidas:**
+- Un entero sin unidad no se toma, salvo que la hoja declare la unidad.
+- Un "2,40" en una hoja con "cotas en cm" queda **ambiguo**, sin valor en mm.
+- La escala se registra pero no se usa para medir hasta que haya calibración (Fase 3).
+- Una cota leída por OCR toma la confianza **mínima** de sus palabras.
+- El OCR solo se aplica dentro de las zonas de imagen, y se descartan las palabras que se superponen con
+  texto digital.
+
+`planos.cotas()` (pantalla Planos y `geometria.leer`) no cambia.

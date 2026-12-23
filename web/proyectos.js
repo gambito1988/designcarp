@@ -2,6 +2,7 @@
 // Proyectos (MuebleIA): subir planos agrupados por obra, revisar lo que el programa reconoció
 // y decidir —siempre una persona, nunca el programa solo— si dos muebles son el mismo.
 let proyectos = null, proyectoAbierto = null, proyectoDatos = null, cargandoProyectos = false;
+const lecturas = {}; // documento_id -> lo leído (se pide al abrir "Ver lo leído")
 
 async function cargarProyectos() {
   try { proyectos = await api("incremental/proyectos"); avisar(""); dibujar(); }
@@ -10,14 +11,16 @@ async function cargarProyectos() {
 
 async function cargarProyectoDatos() {
   try {
-    const [documentos, instancias, perfil, ambientes, eventos] = await Promise.all([
+    const [documentos, instancias, perfil, ambientes, eventos, ocr] = await Promise.all([
       api(`incremental/proyectos/${proyectoAbierto}/documentos`),
       api(`incremental/proyectos/${proyectoAbierto}/instancias`),
       api(`incremental/proyectos/${proyectoAbierto}/perfil`),
       api(`incremental/proyectos/${proyectoAbierto}/ambientes`),
       api(`incremental/proyectos/${proyectoAbierto}/eventos`),
+      api("incremental/ocr"),
     ]);
-    proyectoDatos = { documentos, instancias, perfil, ambientes, eventos };
+    proyectoDatos = { documentos, instancias, perfil, ambientes, eventos, ocr };
+    for (const id of Object.keys(lecturas)) delete lecturas[id];
     avisar(""); dibujar();
   } catch (x) { avisar(x.message); }
 }
@@ -43,8 +46,40 @@ function vistaDocumentos(documentos) {
   return subir + tabla(["Plano", "Versión", "Estado", ""], documentos.map((d) => `<tr>
     <td>${esc(d.nombre_original)}${d.formato_original && d.formato_original !== "pdf" ? ` <span class="suave">(imagen ${esc(d.formato_original.toUpperCase())}, sin cotas legibles)</span>` : ""}${d.historial.length > 1 ? ` <span class="suave">(${d.historial.length} versiones)</span>` : ""}</td>
     <td>v${d.version_documento}</td><td>${d.estado === "superado" ? "superado por una versión nueva" : d.estado}</td>
-    <td>${d.estado === "activo" ? boton("procesardoc", d.id, "Procesar / reprocesar") : ""}</td></tr>`),
+    <td>${d.estado === "activo" ? boton("procesardoc", d.id, "Procesar / reprocesar") : ""}
+      ${boton("verlectura", d.id, lecturas[d.id] ? "Ocultar lo leído" : "Ver lo leído")}</td></tr>
+    ${lecturas[d.id] ? `<tr><td colspan="4">${vistaLectura(lecturas[d.id])}</td></tr>` : ""}`),
     "Todavía no subiste ningún plano a este proyecto.");
+}
+
+const TIPO_PAGINA = { vectorial: "Vectorial (dibujo y texto digital)", escaneada: "Escaneada (imagen)",
+  mixta: "Mixta (dibujo/texto con imágenes)", vacia: "Vacía", "": "Sin leer todavía" };
+const FUENTE = { EXPLICIT: "Texto del PDF", OCR: "OCR", VECTOR_DERIVED: "Dibujo", AI_INFERRED: "IA",
+  CALCULATED: "Calculada", USER_CONFIRMED: "Confirmada a mano" };
+const ORIGEN_UNIDAD = { explicita: "escrita", convencion: "metros por convención", rotulo: "declarada en la hoja",
+  dibujo: "del dibujo" };
+
+function estadoOcr(o) {
+  if (!o || !o.estado || o.estado === "no_necesario") return "No hacía falta";
+  if (o.estado === "aplicado") return `${esc(o.version || o.motor)} · ${o.palabras} palabras` +
+    (o.confianza_media !== null ? ` · confianza media ${o.confianza_media}` : "");
+  return o.estado === "error" ? "Falló" : "No disponible";
+}
+
+function vistaLectura(l) {
+  const paginas = tabla(["Página", "Tipo", "OCR", "Escala", "Avisos"], l.paginas.map((p) => `<tr>
+    <td>${p.numero}</td><td>${esc(TIPO_PAGINA[p.tipo_contenido] ?? p.tipo_contenido)}</td><td>${estadoOcr(p.ocr)}</td>
+    <td>${p.escalas.map((e) => `1:${e.denominador}`).join(", ") || "—"}</td>
+    <td>${p.avisos.map((a) => `<span class="${a.nivel === "BLOCKER" ? "rojo" : "suave"}">${esc(a.texto)}</span>`).join("<br>") || "—"}</td></tr>`),
+    "Todavía no se procesó: apretá Procesar.");
+  const medidas = tabla(["Pág.", "En el plano", "Valor (mm)", "Unidad", "Fuente", "Confianza", "Revisión"],
+    l.medidas.map((m) => `<tr><td>${m.pagina}</td><td>«${esc(m.texto_original)}»${m.nombre !== "cota" ? ` <span class="suave">(${esc(m.nombre)})</span>` : ""}</td>
+      <td>${m.valor_mm === null ? `<span class="rojo">a decidir</span>` : esc(String(m.valor_mm).replace(".", ","))}</td>
+      <td>${m.unidad_original ? esc(m.unidad_original) : "?"} <span class="suave">${esc(ORIGEN_UNIDAD[m.unidad_origen] || m.unidad_origen)}</span></td>
+      <td>${esc(FUENTE[m.tipo_fuente] || m.tipo_fuente)}</td><td>${m.confianza}</td><td>${esc(m.estado_revision)}</td></tr>`),
+    "No se encontraron medidas escritas en este plano.");
+  return `<div class="panel relleno"><h3>Páginas</h3>${paginas}<h3>Medidas encontradas (${l.medidas.length})</h3>${medidas}
+    <p class="suave">Toda medida queda pendiente de revisión: la confianza indica qué tan clara fue la lectura, no que la medida sea correcta.</p></div>`;
 }
 
 function vistaPerfil(perfil) {
@@ -128,8 +163,11 @@ function vistaInstancias(instancias, ambientes) {
 
 function vistaProyecto() {
   const p = proyectos.find((x) => x.id === proyectoAbierto);
-  const { documentos, instancias, perfil, ambientes, eventos } = proyectoDatos;
+  const { documentos, instancias, perfil, ambientes, eventos, ocr } = proyectoDatos;
+  const lineaOcr = ocr.disponible ? `OCR: ${esc(ocr.version)} (${esc(ocr.idiomas.join(", "))}), en esta PC.`
+    : `OCR no disponible: ${esc(ocr.motivo)}`;
   return `<p class="linea">${boton("volverproyectos", 1, "Volver a proyectos")}<span>${esc(p ? p.nombre : "")}</span></p>
+    <p class="suave">${lineaOcr}</p>
     ${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaPerfil(perfil)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
 }
 
@@ -143,9 +181,15 @@ document.addEventListener("click", async (e) => {
     try {
       const r = await api(`incremental/documentos/${d.procesardoc}/procesar`, {});
       await cargarProyectoDatos();
+      const sinOcr = r.resumen.paginas_sin_ocr ? ` ${r.resumen.paginas_sin_ocr} páginas con imágenes no se pudieron leer por OCR.` : "";
       return avisar(r.errores.length ? `Procesado con avisos: ${r.errores.map((x) => `página ${x.pagina}: ${x.error}`).join("; ")}`
-        : `Procesado: ${r.resumen.observaciones} datos encontrados, ${r.resumen.instancias_nuevas} muebles nuevos, ${r.resumen.candidatos} para revisar.`, "ok");
+        : `Procesado: ${r.resumen.observaciones} datos y ${r.resumen.medidas} medidas encontrados, ${r.resumen.instancias_nuevas} muebles nuevos, ${r.resumen.candidatos} para revisar.${sinOcr}`, "ok");
     } catch (x) { return avisar(x.message); }
+  }
+  if (d.verlectura) {
+    if (lecturas[d.verlectura]) { delete lecturas[d.verlectura]; return dibujar(); }
+    try { lecturas[d.verlectura] = await api(`incremental/documentos/${d.verlectura}/lectura`); return dibujar(); }
+    catch (x) { return avisar(x.message); }
   }
   if (d.confirmarinstancia) {
     try { await api(`incremental/instancias/${d.confirmarinstancia}/confirmar`, {}); await cargarProyectoDatos(); return avisar("Despiece generado.", "ok"); }
