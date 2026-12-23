@@ -18,6 +18,7 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | 1 | `m001_base` | Línea base: `schema.sql` (congelado) más las columnas que versiones anteriores agregaban con ALTER. Es idempotente: sirve para bases vacías, de la primera versión o actuales. |
 | 2 | `m002_ambientes_eventos` | Agrega `ambientes`, `muebles_instancias.ambiente_id`, `documentos.formato_original`, `eventos_cambio` y los triggers de inmutabilidad. |
 | 3 | `m003_lectura_pdf` | Agrega la lectura de cada página en `paginas` (tipo, tamaño, transformación, métricas, OCR, texto leído por OCR), `evidencias.bbox_pdf`, `documentos.metadatos_json` (inmutable) y la tabla `medidas` (§16), cuyos valores no se pueden modificar. |
+| 4 | `m004_vistas` | Agrega a `vistas` lo leído de cada vista (tipo, rótulo, código, referencia, caja en puntos PDF, límites, escala, unidad), con lo leído inmutable, y crea `asociaciones_vistas` y `vistas_instancias`. |
 
 ## Tablas
 
@@ -42,8 +43,10 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | `ambientes` | Room | nombre único por proyecto, sin distinguir mayúsculas; `codigo_ubicacion` es opcional |
 | `documentos` | Document | `UNIQUE(proyecto_id, hash_sha256)`; el hash es del archivo original. Las versiones se enlazan con `cadena_id` y `reemplaza_documento_id`. **No se borran ni se modifica su contenido** (triggers). Solo pueden cambiar `estado` y `cadena_id`. |
 | `paginas` | Page | `UNIQUE(documento_id, numero)` y hash de contenido. **Tipo de contenido:** `vectorial`, `escaneada`, `mixta`, `vacia`, o `''` si se leyó con un motor anterior. **Tamaño visible:** `ancho_pt` y `alto_pt`. **Transformación** (`transformacion_json`): cropbox y rotación, para convertir entre puntos PDF y píxeles. **Métricas** (`metricas_json`): caracteres, trazos, imágenes, cobertura y zonas de imagen. **OCR** (`ocr_json`): estado, motor, versión, dpi, palabras y confianza; el texto leído queda en `texto_ocr`. |
-| `vistas` | View | por ahora, una por página (Fase 3: una por cada vista real) |
-| `observaciones` | Detection / Observation | tipo, valor en JSON, posición, confianza, origen; → instancia |
+| `vistas` | View | Una por cada vista que se separó en la hoja. **Lo leído** (no se modifica, trigger): `tipo_detectado`, `rotulo`, `codigo_detectado`, `referencia` (corte "A-A", detalle "3"), `bounding_box` (%), `bbox_pdf`, `limites` (`dibujo`, `rotulo` = solo el rótulo, `pagina` = toda la hoja), `escala_denominador` y `escala_origen` (`rotulo`, `vista` u `hoja`), `unidad`, `confianza`. En `datos_json` van las cotas mayores en horizontal y en vertical, la caja en la hoja visible y si dos rótulos comparten un dibujo. **Lo vigente:** `tipo` y `codigo`, que una persona puede corregir, y `estado_revision` (pendiente, confirmada o corregida). Tipos: planta, frente, lateral, seccion, interior, detalle, planilla, otra, desconocida. Una página sin vistas separadas tiene una vista `desconocida` de la hoja entera. Las vistas anteriores a la Fase 3 tienen `tipo_detectado` vacío. |
+| `asociaciones_vistas` | (asociación de vistas, §7) | Propuesta de que dos vistas son del mismo mueble: `puntaje` (0-100), `a_favor_json` y `en_contra_json` (evidencias en texto), `estado_revision` (pendiente, confirmada, rechazada u obsoleta), `motivo`, `usuario`, `revisado`. `UNIQUE(vista_a_id, vista_b_id)` con `vista_a_id < vista_b_id`. |
+| `vistas_instancias` | furniture_view_links (§14) | Muchos a muchos entre muebles y vistas. `relacion`: `origen` (de donde salió el mueble) o `asociada` (sumada al confirmar una asociación, con su `asociacion_id`). `estado_revision`: pendiente, confirmada o rechazada. |
+| `observaciones` | Detection / Observation | tipo, valor en JSON, posición, confianza, origen; → instancia y → vista (desde la Fase 3, cada cota apunta a la vista que la contiene, y cada cuerpo de `geometria.py`, a la vista interior) |
 | `evidencias` | Evidence | documento, página, método y valor original de cada observación. La caja se guarda en % de página (`bounding_box`) y en puntos PDF (`bbox_pdf`: izquierda, abajo, derecha, arriba). |
 | `medidas` | medida de §16 | Una fila por medida. **Valor:** `valor_mm` (vacío si es ambigua), `valor_original`, `unidad_original` (`mm`, `cm` o `m`). **Origen de la unidad** (`unidad_origen`): `explicita`, `convencion`, `rotulo` o `dibujo`. **Fuente** (`tipo_fuente`): EXPLICIT, OCR, VECTOR_DERIVED, AI_INFERRED, CALCULATED o USER_CONFIRMED. También `confianza` y `estado_revision` (pendiente, confirmada, rechazada o corregida). Enlaza con su observación y su evidencia. **Solo puede cambiar `estado_revision`.** |
 | `muebles_instancias` | FurnitureInstance | `fingerprint` (medidas redondeadas a 50 mm), estado, → `ambientes` |
@@ -64,7 +67,7 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | `cuerpo_geometria` | cuerpo leído del dibujo vectorial (`geometria.py`), con medidas VECTOR_DERIVED de ancho y alto |
 | `escala` | `denominador` y `texto_original` (se registra, no se usa para medir) |
 | `unidad_declarada` | unidad que declara la hoja ("cotas en cm") |
-| `aviso` | `tipo` (`sin_ocr`, `error_ocr`, `ocr_confianza_baja`, `conflicto_unidades`, `varias_escalas`), `nivel` (BLOCKER, WARNING o INFO) y `texto` |
+| `aviso` | `tipo` (`sin_ocr`, `error_ocr`, `ocr_confianza_baja`, `conflicto_unidades`, `varias_escalas`, `vistas_superpuestas`, `vista_sin_limites`, `rotulo_sin_dibujo`), `nivel` (BLOCKER, WARNING o INFO) y `texto` |
 
 ### Tipos de evento (`eventos_cambio.tipo`)
 
@@ -79,6 +82,8 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | `instancia_descartada` | al descartar un mueble |
 | `despiece_generado` | al generar un despiece (incluye el perfil usado) |
 | `perfil_guardado` | al guardar el perfil constructivo |
+| `vista_corregida`, `vista_confirmada` | al corregir el tipo o el código de una vista, o al confirmar lo leído |
+| `asociacion_confirmada`, `asociacion_rechazada` | al decidir si dos vistas son del mismo mueble (incluye el motivo y los vínculos nuevos) |
 
 Un cambio que no cambia nada (asignar el mismo ambiente, poner el mismo estado) no registra evento.
 

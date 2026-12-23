@@ -9,15 +9,19 @@ analizar_pagina(pagina, motor_ocr) hace, para una página pypdfium2:
  6. detectar cotas, escalas y unidades declaradas;
  8. normalizar cada cota a mm conservando el valor y la unidad originales;
 10. informar conflictos (dos unidades declaradas) y avisos (página escaneada sin OCR).
-Los pasos 3, 7 y 9 (geometría vectorial, tipo de vista y consolidación entre vistas) quedan a cargo
-de geometria.py y de la Fase 3.
+ 7. (Fase 3) separar y clasificar las vistas de la hoja (muebleia.recognition.vistas): cada cota queda
+    con el índice de su vista en "vista" (None si no cae en ninguna).
+Los pasos 3 y 9 (geometría de las piezas y consolidación entre vistas) quedan a cargo de geometria.py
+y de muebleia.recognition.asociar.
 
 No toca la base de datos: devuelve un diccionario serializable.
 """
 from muebleia.ocr import ErrorOCR
 from muebleia.pdf import clasificar, cotas
+from muebleia.pdf.objetos import recorrer
 from muebleia.pdf.texto import DE_OCR, DIGITAL, de_palabras, extraer_digital
 from muebleia.pdf.transformacion import Transformacion
+from muebleia.recognition import vistas as reconocer_vistas
 
 DPI_OCR = 300
 MAXIMO_PIXELES_LADO = 6000
@@ -66,7 +70,8 @@ def _ocr(pagina, t, motor, m, digital):
 def analizar_pagina(pagina, motor):
     t = Transformacion.de_pagina(pagina)
     digital = extraer_digital(pagina)
-    m = clasificar.metricas(pagina, digital)
+    objetos = recorrer(pagina)
+    m = clasificar.metricas(pagina, digital, objetos)
     tipo = clasificar.clasificar(m)
     ocr, estado_ocr = _ocr(pagina, t, motor, m, digital)
     fuentes = [digital] + ([ocr] if ocr else [])
@@ -106,6 +111,14 @@ def analizar_pagina(pagina, motor):
         avisos.append({"tipo": "varias_escalas", "nivel": "INFO",
                        "texto": "La hoja tiene varias escalas (" + ", ".join(f"1:{d}" for d in
                                 sorted({e['denominador'] for e in escalas})) + "): cada vista puede tener la suya."})
+    vistas, avisos_vistas = reconocer_vistas.detectar(t, reconocer_vistas.trazos(objetos), fuentes, halladas, escalas,
+                                                    m["regiones_imagen"])
+    avisos += avisos_vistas
+    for c in halladas:
+        c["vista"] = None
+    for n, v in enumerate(vistas):
+        for i in v["cotas"]:
+            halladas[i]["vista"] = n
     return {
         "tipo_contenido": tipo,
         "metricas": m,
@@ -118,5 +131,6 @@ def analizar_pagina(pagina, motor):
         "unidades_declaradas": unidades,
         "unidad_aplicada": unidad,
         "avisos": avisos,
+        "vistas": vistas,
         "origen_texto": [DIGITAL] + ([DE_OCR] if ocr else []),
     }

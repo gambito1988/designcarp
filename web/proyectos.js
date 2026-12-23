@@ -25,6 +25,12 @@ async function cargarProyectoDatos() {
   } catch (x) { avisar(x.message); }
 }
 
+async function recargarLectura(documento) {
+  await cargarProyectoDatos();
+  lecturas[documento] = await api(`incremental/documentos/${documento}/lectura`);
+  dibujar();
+}
+
 function vistaProyectos() {
   if (proyectos === null) {
     if (!cargandoProyectos) { cargandoProyectos = true; cargarProyectos().finally(() => { cargandoProyectos = false; }); }
@@ -66,6 +72,47 @@ function estadoOcr(o) {
   return o.estado === "error" ? "Falló" : "No disponible";
 }
 
+const TIPO_VISTA = { planta: "Planta", frente: "Frente", lateral: "Lateral", seccion: "Corte / sección",
+  interior: "Interior", detalle: "Detalle", planilla: "Planilla", otra: "Otra", desconocida: "Sin identificar" };
+const LIMITES = { dibujo: "del dibujo", rotulo: "solo el rótulo (sin límites)", pagina: "toda la hoja" };
+
+function nombreVista(v) {
+  return `pág. ${v.pagina} · ${esc(TIPO_VISTA[v.tipo] || v.tipo)}${v.codigo ? ` ${esc(v.codigo)}` : ""}` +
+    (v.rotulo ? ` <span class="suave">«${esc(v.rotulo)}»</span>` : "");
+}
+
+function vistaVistas(l) {
+  const porId = Object.fromEntries(l.vistas.map((v) => [v.id, v]));
+  const opciones = (v) => l.tipos_vista.map((t) => `<option value="${t}"${t === v.tipo ? " selected" : ""}>${esc(TIPO_VISTA[t] || t)}</option>`).join("");
+  const filas = l.vistas.map((v) => `<tr><td>${v.pagina}</td>
+    <td><form data-incrruta="vista/${v.id}/${l.documento.id}" class="en-fila">
+      <select name="tipo">${opciones(v)}</select>
+      <input name="codigo" value="${esc(v.codigo)}" placeholder="código" size="6">
+      <button>Corregir</button></form>
+      ${v.tipo !== v.tipo_detectado || v.codigo !== v.codigo_detectado ? `<span class="suave">leído: ${esc(TIPO_VISTA[v.tipo_detectado] || v.tipo_detectado)}${v.codigo_detectado ? ` ${esc(v.codigo_detectado)}` : ""}</span>` : ""}</td>
+    <td>${v.rotulo ? `«${esc(v.rotulo)}»` : "—"}</td>
+    <td>${v.escala_denominador ? `1:${v.escala_denominador} <span class="suave">${v.escala_origen === "hoja" ? "(de la hoja)" : ""}</span>` : "—"}</td>
+    <td>${v.cotas}</td><td>${esc(LIMITES[v.limites] || v.limites)}${v.compartida ? ` <span class="rojo">compartidos</span>` : ""}</td>
+    <td>${v.confianza}</td>
+    <td>${esc(v.estado_revision)} ${v.estado_revision === "pendiente" ? boton("confirmarvista", `${v.id}/${l.documento.id}`, "Está bien") : ""}</td></tr>`);
+  const asociaciones = l.asociaciones.map((a) => `<li>${nombreVista(porId[a.vista_a_id])} y ${nombreVista(porId[a.vista_b_id])}
+      <span class="etiqueta ${a.estado_revision === "confirmada" ? "leido" : "supuesto"}">${esc(a.estado_revision)}</span>
+      <span class="suave">puntaje ${a.puntaje}</span><br>
+      ${a.a_favor.length ? `<span>A favor: ${esc(a.a_favor.join("; "))}.</span>` : ""}
+      ${a.en_contra.length ? `<span class="rojo">En contra: ${esc(a.en_contra.join("; "))}.</span>` : ""}
+      ${a.motivo ? `<span class="suave">Motivo: ${esc(a.motivo)}</span>` : ""}<br>
+      ${a.estado_revision !== "confirmada" ? boton("confirmarasociacion", `${a.id}/${l.documento.id}`, "Sí, son del mismo mueble") : ""}
+      ${a.estado_revision !== "rechazada" ? boton("rechazarasociacion", `${a.id}/${l.documento.id}`, "No, son muebles distintos") : ""}</li>`).join("");
+  const grupos = l.grupos.map((g, n) => `<li>Mueble ${n + 1}: ${g.map((id) => nombreVista(porId[id])).join(", ")}</li>`).join("");
+  return `<h3>Vistas (${l.vistas.length})</h3>` +
+    tabla(["Pág.", "Tipo y código", "Rótulo", "Escala", "Cotas", "Límites", "Confianza", "Revisión"], filas,
+      "No se separaron vistas: procesá el plano de nuevo si es de antes de esta versión.") +
+    `<h3>Vistas que parecen del mismo mueble</h3>` +
+    (asociaciones ? `<ul>${asociaciones}</ul>` : `<p class="suave">No hay vistas para asociar en este plano.</p>`) +
+    (grupos ? `<p>Agrupadas (pendiente de revisar lo que no está confirmado):</p><ul>${grupos}</ul>` : "") +
+    `<p class="suave">El programa propone; ninguna asociación se aplica sola. La escala se muestra pero no se usa para medir.</p>`;
+}
+
 function vistaLectura(l) {
   const paginas = tabla(["Página", "Tipo", "OCR", "Escala", "Avisos"], l.paginas.map((p) => `<tr>
     <td>${p.numero}</td><td>${esc(TIPO_PAGINA[p.tipo_contenido] ?? p.tipo_contenido)}</td><td>${estadoOcr(p.ocr)}</td>
@@ -78,7 +125,7 @@ function vistaLectura(l) {
       <td>${m.unidad_original ? esc(m.unidad_original) : "?"} <span class="suave">${esc(ORIGEN_UNIDAD[m.unidad_origen] || m.unidad_origen)}</span></td>
       <td>${esc(FUENTE[m.tipo_fuente] || m.tipo_fuente)}</td><td>${m.confianza}</td><td>${esc(m.estado_revision)}</td></tr>`),
     "No se encontraron medidas escritas en este plano.");
-  return `<div class="panel relleno"><h3>Páginas</h3>${paginas}<h3>Medidas encontradas (${l.medidas.length})</h3>${medidas}
+  return `<div class="panel relleno"><h3>Páginas</h3>${paginas}${vistaVistas(l)}<h3>Medidas encontradas (${l.medidas.length})</h3>${medidas}
     <p class="suave">Toda medida queda pendiente de revisión: la confianza indica qué tan clara fue la lectura, no que la medida sea correcta.</p></div>`;
 }
 
@@ -121,6 +168,8 @@ const EVENTOS = {
   ambiente_creado: "Ambiente agregado", instancia_ambiente: "Ambiente de un mueble",
   instancia_fusionada: "Dos muebles fusionados en uno", coincidencia_rechazada: "No eran el mismo mueble",
   instancia_descartada: "Mueble descartado", despiece_generado: "Despiece generado",
+  vista_corregida: "Vista corregida", vista_confirmada: "Vista confirmada",
+  asociacion_confirmada: "Dos vistas son del mismo mueble", asociacion_rechazada: "Dos vistas no son del mismo mueble",
 };
 
 function vistaHistorial(eventos) {
@@ -149,6 +198,7 @@ function vistaInstancias(instancias, ambientes) {
       <p class="linea"><strong>${esc(i.nombre || "Mueble sin nombre")}</strong>
         <span class="etiqueta ${i.estado === "confirmada" ? "leido" : "supuesto"}">${esc(i.estado)}</span></p>
       ${activa ? selectorAmbiente(i, ambientes) : ""}
+      ${i.vistas.length ? `<p class="suave">Vistas: ${i.vistas.map((v) => `${nombreVista(v)} (${v.relacion === "origen" ? "de donde salió" : "asociada"})`).join(", ")}</p>` : ""}
       ${i.candidatos.length ? `<div class="aviso"><strong>¿Es el mismo mueble que...?</strong>
         <ul>${i.candidatos.map((c) => `<li>${esc(c.otra.nombre || "otro mueble detectado")}
           <span class="suave">(puntaje ${c.puntaje}: ${esc(c.razones.join(", "))})</span>
@@ -183,13 +233,22 @@ document.addEventListener("click", async (e) => {
       await cargarProyectoDatos();
       const sinOcr = r.resumen.paginas_sin_ocr ? ` ${r.resumen.paginas_sin_ocr} páginas con imágenes no se pudieron leer por OCR.` : "";
       return avisar(r.errores.length ? `Procesado con avisos: ${r.errores.map((x) => `página ${x.pagina}: ${x.error}`).join("; ")}`
-        : `Procesado: ${r.resumen.observaciones} datos y ${r.resumen.medidas} medidas encontrados, ${r.resumen.instancias_nuevas} muebles nuevos, ${r.resumen.candidatos} para revisar.${sinOcr}`, "ok");
+        : `Procesado: ${r.resumen.observaciones} datos y ${r.resumen.medidas} medidas encontrados, ${r.resumen.vistas} vistas, ${r.resumen.asociaciones} asociaciones de vistas para revisar, ${r.resumen.instancias_nuevas} muebles nuevos, ${r.resumen.candidatos} para revisar.${sinOcr}`, "ok");
     } catch (x) { return avisar(x.message); }
   }
   if (d.verlectura) {
     if (lecturas[d.verlectura]) { delete lecturas[d.verlectura]; return dibujar(); }
     try { lecturas[d.verlectura] = await api(`incremental/documentos/${d.verlectura}/lectura`); return dibujar(); }
     catch (x) { return avisar(x.message); }
+  }
+  if (d.confirmarvista || d.confirmarasociacion || d.rechazarasociacion) {
+    const [id, documento] = (d.confirmarvista || d.confirmarasociacion || d.rechazarasociacion).split("/");
+    try {
+      if (d.confirmarvista) await api(`incremental/vistas/${id}/revision`, {});
+      else await api(`incremental/asociaciones/${id}/resolver`, { decision: d.confirmarasociacion ? "confirmar" : "rechazar" });
+      await recargarLectura(documento);
+      return avisar(d.confirmarvista ? "Vista confirmada." : "Decisión guardada en el historial.", "ok");
+    } catch (x) { return avisar(x.message); }
   }
   if (d.confirmarinstancia) {
     try { await api(`incremental/instancias/${d.confirmarinstancia}/confirmar`, {}); await cargarProyectoDatos(); return avisar("Despiece generado.", "ok"); }
@@ -221,6 +280,12 @@ document.addEventListener("submit", async (e) => {
       await api(`incremental/proyectos/${ruta.split("/")[1]}/ambientes`, envio);
       await cargarProyectoDatos();
       return avisar("Ambiente agregado.", "ok");
+    }
+    if (ruta.startsWith("vista/")) {
+      const [, id, documento] = ruta.split("/");
+      await api(`incremental/vistas/${id}/revision`, envio);
+      await recargarLectura(documento);
+      return avisar("Vista corregida. Lo leído en el plano se conserva.", "ok");
     }
     if (ruta.startsWith("perfil/")) {
       await api(`incremental/proyectos/${ruta.split("/")[1]}/perfil`, envio);

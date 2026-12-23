@@ -22,10 +22,12 @@ from db import Error, actualizar, config, db, fila, filas, insertar, numero, tex
 from detector import analizar
 from muebleia import eventos, ocr
 from muebleia.pdf import pagina as lectura_pdf
+from muebleia.recognition import asociar
+from muebleia.recognition import vistas as reconocer_vistas
 from planos import CANDADO, CARPETA, borrar_archivos, cotas, guardar_archivos, pagina_de, preparar, texto_de
 
 rutas = Blueprint("incremental", __name__, url_prefix="/api/incremental")
-VERSION_MOTOR = "1.1.0"  # 1.1.0: lectura de página de la Fase 2 (tipo, cotas con unidad, escala, OCR)
+VERSION_MOTOR = "1.2.0"  # 1.1.0: lectura de página (Fase 2); 1.2.0: vistas y asociación entre vistas (Fase 3)
 # Perfil constructivo por defecto cuando el proyecto no tiene uno propio (ver perfil_de()).
 # espesor/luz/retiro en mm; fondo en décimas de mm (el mismo /10 que ya usa desarme.ver()).
 PERFIL_DEFAULT = {"espesor": 18, "luz": 3, "retiro": 0, "fondo": 30}
@@ -141,7 +143,7 @@ def extraer_paginas(documento_id):
     return filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id)
 
 
-def heredar_analisis(pagina_id, pagina_anterior_id, procesamiento_id):
+def heredar_analisis(pagina_id, pagina_anterior_id, procesamiento_id, mapa_vistas=None):
     """Copia la evidencia de una página idéntica a la nueva versión.
 
     No se vuelve a reconocer nada: las evidencias siguen apuntando a la página fuente
@@ -152,9 +154,16 @@ def heredar_analisis(pagina_id, pagina_anterior_id, procesamiento_id):
     actualizar("paginas", pagina_id, **{k: anterior[k] for k in COLUMNAS_LECTURA})
     vistas = {}
     for vista in filas("SELECT * FROM vistas WHERE pagina_id=? ORDER BY id", pagina_anterior_id):
+        # la vista se copia entera, con su corrección y su estado de revisión
         vistas[vista["id"]] = insertar(
-            "vistas", pagina_id=pagina_id, tipo=vista["tipo"], bounding_box=vista["bounding_box"],
-            confianza=vista["confianza"], creado=datetime.now().isoformat())
+            "vistas", **{k: vista[k] for k in vista if k not in ("id", "pagina_id", "creado")},
+            pagina_id=pagina_id, creado=datetime.now().isoformat())
+        for v in filas("SELECT * FROM vistas_instancias WHERE vista_id=? ORDER BY id", vista["id"]):
+            insertar("vistas_instancias", instancia_id=v["instancia_id"], vista_id=vistas[vista["id"]],
+                     relacion=v["relacion"], asociacion_id=None, estado_revision=v["estado_revision"],
+                     creado=datetime.now().isoformat())
+    if mapa_vistas is not None:
+        mapa_vistas.update(vistas)
     cantidad = 0
     for observacion in filas("SELECT * FROM observaciones WHERE pagina_id=? ORDER BY id", pagina_anterior_id):
         oid = insertar(
@@ -380,10 +389,45 @@ COLUMNAS_LECTURA = ("tipo_contenido", "ancho_pt", "alto_pt", "transformacion_jso
                     "texto_ocr")
 
 
+def _guardar_vistas(pagina_id, analisis, con_geometria=False):
+    """Las vistas que se leyeron en la página (Fase 3). Devuelve sus ids, en el orden de analisis["vistas"].
+
+    Si no se separó ninguna vista, la página queda con una vista "desconocida" de la hoja entera
+    (confianza 30), igual que antes de la Fase 3: cada página procesada tiene al menos una vista."""
+    if not analisis["vistas"] and not con_geometria:
+        insertar("vistas", pagina_id=pagina_id, tipo="desconocida", tipo_detectado="desconocida",
+                 bounding_box=json.dumps([0, 0, 100, 100]), confianza=30, limites="pagina", datos_json="{}",
+                 creado=datetime.now().isoformat())
+        return []
+    ids = []
+    for v in analisis["vistas"]:
+        datos = {k: v[k] for k in ("ejes", "caja_vis", "caja_dibujo", "tamano_hoja", "tipo_fuente", "compartida")}
+        ids.append(insertar(
+            "vistas", pagina_id=pagina_id, tipo=v["tipo"], tipo_detectado=v["tipo"],
+            bounding_box=json.dumps(v["caja"]), confianza=v["confianza"], rotulo=v["rotulo"],
+            codigo=v["codigo"] or "", codigo_detectado=v["codigo"] or "", referencia=v["referencia"] or "",
+            bbox_pdf=json.dumps([round(x, 2) for x in v["caja_pt"]]), limites=v["limites"],
+            escala_denominador=v["escala"]["denominador"] if v["escala"] else None,
+            escala_origen=v["escala"]["origen"] if v["escala"] else "", unidad=analisis["unidad_aplicada"] or "",
+            datos_json=json.dumps(datos), creado=datetime.now().isoformat()))
+    return ids
+
+
+def _vista_interior(pagina_id, analisis, ids_vistas):
+    """La vista de donde salen los cuerpos que lee geometria.py: la vista interior rotulada, o (si el
+    lector de vistas no la separó) una vista de toda la página, como antes de la Fase 3."""
+    for v, vid in zip(analisis["vistas"], ids_vistas):
+        if v["tipo"] == "interior":
+            return vid
+    return insertar("vistas", pagina_id=pagina_id, tipo="interior", tipo_detectado="interior",
+                    bounding_box=json.dumps([0, 0, 100, 100]), confianza=60, limites="pagina",
+                    rotulo="VISTA INTERIOR (leída por geometria.py)", datos_json="{}", creado=datetime.now().isoformat())
+
+
 def _guardar_observacion(o, pagina_id, documento_id, vista_id, instancia_id, proc_id):
     """Observación + su evidencia + sus medidas (§16), en la transacción en curso."""
     caja = json.dumps(o["bounding_box"]) if o["bounding_box"] else ""
-    oid = insertar("observaciones", pagina_id=pagina_id, vista_id=vista_id if o["metodo"] == "geometria" else None,
+    oid = insertar("observaciones", pagina_id=pagina_id, vista_id=vista_id,
                    instancia_id=instancia_id, tipo=o["tipo"], valor_json=json.dumps(o["valor"], ensure_ascii=False),
                    bounding_box=caja, confianza=o["confianza"], origen=o["metodo"], procesamiento_id=proc_id,
                    creado=datetime.now().isoformat())
@@ -410,8 +454,9 @@ def procesar_documento(documento_id):
     resumen = {"paginas_nuevas": 0, "paginas_modificadas": 0, "paginas_sin_cambios": 0,
                "observaciones": 0, "observaciones_heredadas": 0, "instancias_nuevas": 0, "candidatos": 0,
                "medidas": 0, "paginas_por_tipo": {}, "paginas_sin_ocr": 0, "paginas_con_ocr": 0,
+               "vistas": 0, "asociaciones": 0,
                "ocr": motor_ocr.estado()}
-    errores = []
+    errores, mapa_vistas = [], {}
     for p in filas("SELECT * FROM paginas WHERE documento_id=? ORDER BY numero", documento_id):
         ya_procesada = p["estado_procesamiento"] == "procesada"
         estado = clasificacion.get(p["numero"], "nueva")
@@ -420,7 +465,8 @@ def procesar_documento(documento_id):
             if not ya_procesada:  # página igual: conserva su análisis y no se vuelve a reconocer
                 anterior_id = d["reemplaza_documento_id"]
                 pagina_anterior = fila("SELECT id FROM paginas WHERE documento_id=? AND numero=?", anterior_id, p["numero"])
-                resumen["observaciones_heredadas"] += heredar_analisis(p["id"], pagina_anterior["id"], proc_id)
+                resumen["observaciones_heredadas"] += heredar_analisis(p["id"], pagina_anterior["id"], proc_id,
+                                                                       mapa_vistas)
                 actualizar("paginas", p["id"], estado_procesamiento="procesada", procesado=datetime.now().isoformat())
             continue
         resumen["paginas_nuevas" if estado == "nueva" else "paginas_modificadas"] += 1
@@ -452,26 +498,149 @@ def procesar_documento(documento_id):
                 resumen["paginas_con_ocr"] += 1
             elif analisis["ocr"]["estado"] in ("no_disponible", "error"):
                 resumen["paginas_sin_ocr"] += 1
-            # Fase 4: una "vista" por página, ligada a lo que diga geometria.leer (toda la página,
-            # porque geometria.py no expone los límites de cada zona INTERIOR/EXTERIOR/PLANTA fuera
-            # de sí mismo, y no se lo modifica para no arriesgar su comportamiento ya probado).
-            vista_id = insertar("vistas", pagina_id=p["id"],
-                                tipo="interior" if lectura_geom else "desconocida",
-                                bounding_box=json.dumps([0, 0, 100, 100]),
-                                confianza=90 if lectura_geom else 30, creado=datetime.now().isoformat())
+            # Fase 3: una fila por cada vista real de la hoja (muebleia.recognition.vistas). Los cuerpos
+            # de geometria.py van a la vista interior (geometria.py no se modifica).
+            ids_vistas = _guardar_vistas(p["id"], analisis, bool(lectura_geom))
+            resumen["vistas"] += len(ids_vistas)
+            interior_id = _vista_interior(p["id"], analisis, ids_vistas) if lectura_geom else None
             ambiente = resultado_det.get("ambiente") if not resultado_det.get("general") else None
             for o in normalizador.normalizar_analisis(resultado_det, analisis, lectura_geom, p["numero"]):
                 instancia_id = _vincular_instancia(d["proyecto_id"], o, ambiente, resumen)
+                if o["metodo"] == "geometria":
+                    vista_id = interior_id
+                else:
+                    vista_id = ids_vistas[o["vista"]] if o.get("vista") is not None else None
+                if instancia_id and vista_id:
+                    insertar("vistas_instancias", instancia_id=instancia_id, vista_id=vista_id, relacion="origen",
+                             creado=datetime.now().isoformat())
                 resumen["medidas"] += _guardar_observacion(o, p["id"], documento_id, vista_id, instancia_id, proc_id)
                 resumen["observaciones"] += 1
             actualizar("paginas", p["id"], estado_procesamiento="procesada", procesado=datetime.now().isoformat())
         except Error as e:
             errores.append({"pagina": p["numero"], "error": str(e)})
             actualizar("paginas", p["id"], estado_procesamiento="error", procesado=datetime.now().isoformat())
+    if d["reemplaza_documento_id"]:
+        _heredar_asociaciones(mapa_vistas, proc_id)
+    resumen["asociaciones"] = asociar_documento(documento_id, proc_id)["nuevas"]
     actualizar("procesamientos", proc_id, finalizado=datetime.now().isoformat(), resumen_json=json.dumps(resumen),
                errores_json=json.dumps(errores), estado="con_errores" if errores else "completo")
     db().commit()
     return {"procesamiento_id": proc_id, "resumen": resumen, "errores": errores}
+
+
+def _heredar_asociaciones(mapa_vistas, proc_id):
+    """Copia a la nueva versión las asociaciones entre vistas heredadas, con su revisión: si alguien ya
+    confirmó o rechazó que dos vistas son del mismo mueble, no tiene que volver a hacerlo."""
+    if not mapa_vistas:
+        return
+    marcas = ",".join("?" * len(mapa_vistas))
+    for a in filas(f"""SELECT * FROM asociaciones_vistas WHERE vista_a_id IN ({marcas}) AND vista_b_id IN ({marcas})
+                      ORDER BY id""", *mapa_vistas, *mapa_vistas):
+        x, y = sorted((mapa_vistas[a["vista_a_id"]], mapa_vistas[a["vista_b_id"]]))
+        insertar("asociaciones_vistas", vista_a_id=x, vista_b_id=y, puntaje=a["puntaje"],
+                 a_favor_json=a["a_favor_json"], en_contra_json=a["en_contra_json"],
+                 estado_revision=a["estado_revision"], motivo=a["motivo"], usuario=a["usuario"],
+                 revisado=a["revisado"], procesamiento_id=proc_id, creado=datetime.now().isoformat())
+
+
+def _para_asociar(v):
+    datos = json.loads(v["datos_json"] or "{}")
+    return {"id": v["id"], "pagina": v["pagina_id"], "tipo": v["tipo"], "codigo": v["codigo"] or None,
+            "dimensiones": reconocer_vistas.dimensiones_de(v["tipo"], datos.get("ejes") or {}),
+            "caja_dibujo": datos.get("caja_dibujo"), "tamano_hoja": datos.get("tamano_hoja") or [1, 1]}
+
+
+def asociar_documento(documento_id, proc_id=None):
+    """Propone asociaciones entre las vistas del documento (muebleia.recognition.asociar).
+
+    Las ya revisadas (confirmadas o rechazadas) no se tocan. Las pendientes se recalculan con el tipo y el
+    código vigentes (una corrección puede subir o bajar el puntaje): si dejan de alcanzar el umbral
+    quedan 'obsoleta', y si lo vuelven a alcanzar, 'pendiente'. En la transacción en curso."""
+    vistas = [_para_asociar(v) for v in filas("""SELECT v.* FROM vistas v JOIN paginas p ON p.id=v.pagina_id
+                                                 WHERE p.documento_id=? AND v.tipo_detectado<>'' ORDER BY v.id""",
+                                              documento_id)]
+    existentes = {(a["vista_a_id"], a["vista_b_id"]): a for a in filas(
+        """SELECT a.* FROM asociaciones_vistas a JOIN vistas v ON v.id=a.vista_a_id JOIN paginas p ON p.id=v.pagina_id
+           WHERE p.documento_id=?""", documento_id)}
+    cuenta = {"nuevas": 0, "recalculadas": 0}
+    for i, a in enumerate(vistas):
+        for b in vistas[i + 1:]:
+            r = asociar.evaluar(a, b)
+            alcanza = bool(r) and r["puntaje"] >= asociar.UMBRAL
+            previa = existentes.get((a["id"], b["id"]))
+            if previa:
+                if previa["estado_revision"] in ("pendiente", "obsoleta"):
+                    actualizar("asociaciones_vistas", previa["id"], puntaje=r["puntaje"] if r else 0,
+                               a_favor_json=json.dumps(r["a_favor"] if r else [], ensure_ascii=False),
+                               en_contra_json=json.dumps(r["en_contra"] if r else [], ensure_ascii=False),
+                               estado_revision="pendiente" if alcanza else "obsoleta")
+                    cuenta["recalculadas"] += 1
+            elif alcanza:
+                insertar("asociaciones_vistas", vista_a_id=a["id"], vista_b_id=b["id"], puntaje=r["puntaje"],
+                         a_favor_json=json.dumps(r["a_favor"], ensure_ascii=False),
+                         en_contra_json=json.dumps(r["en_contra"], ensure_ascii=False),
+                         procesamiento_id=proc_id, creado=datetime.now().isoformat())
+                cuenta["nuevas"] += 1
+    return cuenta
+
+
+def _proyecto_de_vista(vista_id):
+    return fila("""SELECT d.proyecto_id, d.id AS documento_id FROM vistas v JOIN paginas p ON p.id=v.pagina_id
+                   JOIN documentos d ON d.id=p.documento_id WHERE v.id=?""", vista_id)
+
+
+def revisar_vista(vista_id, tipo=None, codigo=None):
+    """Confirma lo leído de una vista o corrige su tipo o su código. Lo leído (tipo_detectado,
+    codigo_detectado) no cambia; queda un evento con el antes y el después."""
+    v = fila("SELECT * FROM vistas WHERE id=?", vista_id)
+    if not v["tipo_detectado"]:
+        raise Error("Esta vista es de una lectura anterior a la Fase 3: volvé a procesar el plano para revisarla.")
+    tipo = v["tipo"] if tipo is None else tipo
+    if tipo not in reconocer_vistas.TIPOS:
+        raise Error(f"Tipo de vista desconocido: {tipo}. Puede ser: {', '.join(reconocer_vistas.TIPOS)}.")
+    codigo = v["codigo"] if codigo is None else str(codigo).strip().upper()[:20]
+    cambia = (tipo, codigo) != (v["tipo"], v["codigo"])
+    estado = "corregida" if cambia or v["estado_revision"] == "corregida" else "confirmada"
+    origen = _proyecto_de_vista(vista_id)
+    actualizar("vistas", vista_id, tipo=tipo, codigo=codigo, estado_revision=estado)
+    eventos.registrar(origen["proyecto_id"], "vista", vista_id, "vista_corregida" if cambia else "vista_confirmada",
+                      {"tipo": v["tipo"], "codigo": v["codigo"], "estado_revision": v["estado_revision"]},
+                      {"tipo": tipo, "codigo": codigo, "estado_revision": estado})
+    if cambia:
+        asociar_documento(origen["documento_id"])
+    db().commit()
+    return {"id": vista_id, "tipo": tipo, "codigo": codigo, "estado_revision": estado}
+
+
+def resolver_asociacion(asociacion_id, decision, motivo=""):
+    """confirmar: las dos vistas son del mismo mueble; los muebles de una se vinculan también a la otra.
+    rechazar: no lo son; se anulan los vínculos que había creado esta asociación."""
+    if decision not in ("confirmar", "rechazar"):
+        raise Error("La decisión tiene que ser 'confirmar' o 'rechazar'.")
+    a = fila("SELECT * FROM asociaciones_vistas WHERE id=?", asociacion_id)
+    nuevo = "confirmada" if decision == "confirmar" else "rechazada"
+    if a["estado_revision"] == nuevo:
+        raise Error(f"La asociación ya está {nuevo}.")
+    ahora = datetime.now().isoformat()
+    actualizar("asociaciones_vistas", asociacion_id, estado_revision=nuevo, motivo=str(motivo or "")[:300],
+               usuario="local", revisado=ahora)
+    vinculos = 0
+    if nuevo == "confirmada":
+        db().execute("UPDATE vistas_instancias SET estado_revision='confirmada' WHERE asociacion_id=?", (asociacion_id,))
+        for desde, hacia in ((a["vista_a_id"], a["vista_b_id"]), (a["vista_b_id"], a["vista_a_id"])):
+            for v in filas("""SELECT instancia_id FROM vistas_instancias WHERE vista_id=? AND estado_revision<>'rechazada'
+                              AND instancia_id NOT IN (SELECT instancia_id FROM vistas_instancias WHERE vista_id=?)""",
+                           desde, hacia):
+                insertar("vistas_instancias", instancia_id=v["instancia_id"], vista_id=hacia, relacion="asociada",
+                         asociacion_id=asociacion_id, estado_revision="confirmada", creado=ahora)
+                vinculos += 1
+    else:
+        db().execute("UPDATE vistas_instancias SET estado_revision='rechazada' WHERE asociacion_id=?", (asociacion_id,))
+    eventos.registrar(_proyecto_de_vista(a["vista_a_id"])["proyecto_id"], "asociacion_vistas", asociacion_id,
+                      f"asociacion_{nuevo}", {"estado_revision": a["estado_revision"]},
+                      {"estado_revision": nuevo, "motivo": motivo or "", "vinculos_nuevos": vinculos})
+    db().commit()
+    return {"id": asociacion_id, "estado_revision": nuevo, "vinculos_nuevos": vinculos}
 
 
 # --- rutas HTTP: API de proyectos/documentos (CRUD), subida con historial de versiones,
@@ -567,6 +736,11 @@ def listar_instancias(proyecto_id):
         i["versiones"] = filas("SELECT * FROM recetas_versiones WHERE instancia_id=? ORDER BY version DESC", i["id"])
         i["origen_geometria"] = _origen_geometria(i["id"]) is not None
         i["ambientes_sugeridos"] = ambientes_sugeridos(i["id"])
+        i["vistas"] = filas("""SELECT v.id, v.tipo, v.rotulo, v.codigo, p.numero AS pagina, d.nombre_original AS documento,
+                                   vi.relacion, vi.estado_revision FROM vistas_instancias vi
+                              JOIN vistas v ON v.id=vi.vista_id JOIN paginas p ON p.id=v.pagina_id
+                              JOIN documentos d ON d.id=p.documento_id
+                              WHERE vi.instancia_id=? AND vi.estado_revision<>'rechazada' ORDER BY vi.id""", i["id"])
     return jsonify(instancias)
 
 
@@ -726,5 +900,40 @@ def lectura_documento(documento_id):
         m["texto_original"] = valor.get("texto_original", m["valor_original"])
         m["bounding_box"] = json.loads(m["bounding_box"]) if m["bounding_box"] else None
         m["bbox_pdf"] = json.loads(m["bbox_pdf"]) if m["bbox_pdf"] else None
+    vistas = filas("""SELECT v.*, p.numero AS pagina,
+                             (SELECT COUNT(*) FROM observaciones o WHERE o.vista_id=v.id AND o.tipo='dimension') AS cotas
+                      FROM vistas v JOIN paginas p ON p.id=v.pagina_id
+                      WHERE p.documento_id=? AND v.tipo_detectado<>'' ORDER BY p.numero, v.id""", documento_id)
+    for v in vistas:
+        datos = json.loads(v.pop("datos_json") or "{}")
+        v["bounding_box"] = json.loads(v["bounding_box"]) if v["bounding_box"] else None
+        v["bbox_pdf"] = json.loads(v["bbox_pdf"]) if v["bbox_pdf"] else None
+        v["dimensiones"] = reconocer_vistas.dimensiones_de(v["tipo"], datos.get("ejes") or {})
+        v["compartida"] = bool(datos.get("compartida"))
+    ids = [v["id"] for v in vistas]
+    asociaciones = []
+    if ids:
+        marcas = ",".join("?" * len(ids))
+        asociaciones = filas(f"""SELECT * FROM asociaciones_vistas WHERE vista_a_id IN ({marcas})
+                                 AND estado_revision<>'obsoleta' ORDER BY puntaje DESC, id""", *ids)
+    for a in asociaciones:
+        a["a_favor"] = json.loads(a.pop("a_favor_json"))
+        a["en_contra"] = json.loads(a.pop("en_contra_json"))
+    grupos = asociar.grupos(ids, [(a["vista_a_id"], a["vista_b_id"], a["estado_revision"]) for a in asociaciones])
     return jsonify({"documento": {k: d[k] for k in ("id", "nombre_original", "version_documento", "formato_original")}
-                    | {"metadatos": json.loads(d["metadatos_json"])}, "paginas": paginas, "medidas": medidas})
+                    | {"metadatos": json.loads(d["metadatos_json"])}, "paginas": paginas, "medidas": medidas,
+                    "vistas": vistas, "asociaciones": asociaciones, "grupos": grupos,
+                    "tipos_vista": list(reconocer_vistas.TIPOS)})
+
+
+@rutas.post("/vistas/<int:vista_id>/revision")
+def revision_vista(vista_id):
+    """{} confirma lo leído; {"tipo": ..., "codigo": ...} lo corrige."""
+    c = cuerpo()
+    return jsonify(revisar_vista(vista_id, c.get("tipo"), c.get("codigo")))
+
+
+@rutas.post("/asociaciones/<int:asociacion_id>/resolver")
+def resolver_asociacion_vistas(asociacion_id):
+    c = cuerpo()
+    return jsonify(resolver_asociacion(asociacion_id, c.get("decision"), c.get("motivo", "")))

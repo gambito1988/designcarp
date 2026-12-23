@@ -4,8 +4,11 @@ DESIGNCARP_DATOS se fija ANTES de importar cualquier módulo de la app: db.DATOS
 se calculan al importarse, así que ninguna prueba de este proceso puede escribir en la carpeta
 real del taller (base, planos/, copias/).
 """
+import json
 import os
+import sys
 import tempfile
+from pathlib import Path
 
 os.environ["DESIGNCARP_DATOS"] = tempfile.mkdtemp(prefix="designcarp-pruebas-")
 
@@ -49,3 +52,27 @@ def cliente(tmp_path, monkeypatch):
     db.iniciar()
     from app import app
     return Cliente(app)
+
+
+FALSO = Path(__file__).resolve().parent / "fixtures" / "tesseract_falso.py"
+
+
+@pytest.fixture
+def sin_ocr(monkeypatch):
+    """Como en una PC sin Tesseract."""
+    from muebleia import ocr
+    monkeypatch.setattr(ocr, "buscar_tesseract", lambda: None)
+
+
+@pytest.fixture
+def ocr_falso(monkeypatch):
+    """Tesseract simulado (tests/fixtures/tesseract_falso.py) que devuelve las palabras indicadas."""
+    import incremental
+    from muebleia import ocr
+
+    def configurar(palabras):
+        monkeypatch.setenv("TESSERACT_FALSO_PALABRAS", json.dumps(palabras))
+        motor = ocr.MotorTesseract([sys.executable, str(FALSO)])
+        monkeypatch.setattr(incremental.ocr, "motor", lambda preferencia="auto": motor)
+        return motor
+    return configurar

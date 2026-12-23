@@ -1,6 +1,36 @@
 # CHANGELOG
 
-## [Sin publicar] — rama `muebleia/fase-2`
+## [Sin publicar] — rama `muebleia/fase-3`
+
+### Fase 3 — Vistas y asociación de vistas del mismo mueble
+- **`muebleia/recognition/vistas.py`:** separa las vistas de cada hoja.
+  - Límites: agrupa los trazos del dibujo y descarta el marco.
+  - Tipos: planta, frente, lateral, corte, interior, detalle, planilla u otra, según su rótulo.
+  - Del rótulo toma el código del mueble ("M1", "MUEBLE 2"), la referencia ("CORTE A-A") y la escala.
+  - Asigna a cada vista sus cotas. Las dimensiones de la vista se leen según su tipo (ancho y alto en un
+    frente; ancho y profundidad en una planta).
+  - Avisa cuando dos rótulos caen sobre un mismo dibujo y cuando un rótulo no tiene dibujo.
+- **`muebleia/recognition/asociar.py`:** propone qué vistas son del mismo mueble.
+  - El puntaje es explicable, con evidencias a favor y en contra.
+  - Criterios: código, dimensiones compatibles y alineación en proyección.
+  - Nunca asocia sola.
+- **`muebleia/pdf/objetos.py`:** las cajas de lo que está dentro de un form XObject se llevan a la página.
+  Corrige también la ubicación de las imágenes para el OCR de la Fase 2.
+- **Migración 004:** columnas nuevas en `vistas` (lo leído es inmutable) y tablas `asociaciones_vistas` y
+  `vistas_instancias`.
+- **Procesamiento** (motor 1.2.0):
+  - guarda una fila por vista real;
+  - cada cota apunta a su vista, y cada cuerpo de `geometria.py`, a la vista interior;
+  - los muebles quedan vinculados a su vista de origen;
+  - las versiones nuevas heredan vistas y asociaciones ya revisadas.
+- **API nueva:** `POST /api/incremental/vistas/<id>/revision` y
+  `POST /api/incremental/asociaciones/<id>/resolver`. La lectura de un documento incluye vistas,
+  asociaciones y grupos.
+- **Interfaz:** en "Ver lo leído" se pueden corregir o confirmar las vistas y decidir si dos vistas son del
+  mismo mueble. Cada mueble muestra sus vistas. Captura en `docs/capturas/fase3-vistas.png`.
+- **Pruebas:** 32 nuevas. Los fixtures de OCR pasaron a `tests/conftest.py`.
+
+## Fase 2 — rama `muebleia/fase-2`
 
 ### Fase 2 — Lectura de PDF y OCR
 - **`muebleia/pdf`** (los pasos de la §6.2):

@@ -96,3 +96,6 @@ input.precio-fila { width: 130px; text-align: right; }
 .marca-plano.puerta { border-color: #7a2ea0; background: rgba(122,46,160,.15); }
 input.medida-fila { width: 82px; text-align: right; }
 .panel-form.opciones { flex-wrap: wrap; gap: 16px; align-items: flex-end; }
+/* formulario dentro de una celda de tabla (corrección de una vista): sin el recuadro de los formularios grandes */
+form.en-fila { padding: 0; border: 0; background: none; gap: 6px; flex-wrap: nowrap; align-items: center; }
+form.en-fila select, form.en-fila input { width: auto; }

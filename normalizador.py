@@ -10,6 +10,7 @@ ese ambiente, detector.seguro=False) — ver evidencia.detalle para la razón pu
 
 Desde la Fase 2 una observación puede traer además "bbox_pdf" (caja en puntos PDF) y "medidas":
 lista de medidas con procedencia (muebleia.domain.medida.nueva), que se guardan en la tabla 'medidas'.
+Desde la Fase 3 una cota trae "vista": el índice de su vista en analisis["vistas"] (o None).
 
 Funciones puras: no tocan la base de datos ni el sistema de archivos.
 """
@@ -101,6 +102,7 @@ def de_analisis(analisis, pagina_n):
         detalle = (f"«{c['texto']}»: no se sabe si está en metros o en la unidad declarada en la hoja"
                    if ambigua else f"cota «{c['texto']}» ({unidad_txt})" + (" leída por OCR" if metodo(c) == "ocr" else ""))
         salida.append({"tipo": "dimension", "pagina": pagina_n, "bounding_box": c["caja"], "bbox_pdf": caja_pdf(c),
+                       "vista": c.get("vista"),
                        "valor": {"mm": c["valor_mm"], "texto_original": c["texto"], "valor_original": c["valor_original"],
                                  "unidad": c["unidad"], "unidad_origen": c["unidad_origen"], "subtipo": c["subtipo"]},
                        "metodo": metodo(c), "confianza": c["confianza"],

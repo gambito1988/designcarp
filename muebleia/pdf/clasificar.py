@@ -11,24 +11,26 @@ la superficie que cubren) y se decide con umbrales fijos y documentados:
 """
 import pypdfium2.raw as raw
 
+from muebleia.pdf.objetos import recorrer
+
 MIN_CARACTERES = 10
 MIN_TRAZOS = 10
 COBERTURA_MIXTA = 0.15
 TIPOS = ("vectorial", "escaneada", "mixta", "vacia")
 
 
-def metricas(pagina, texto_digital):
-    """Cuenta caracteres, trazos e imágenes (incluso dentro de formularios XObject)."""
+def metricas(pagina, texto_digital, objetos=None):
+    """Cuenta caracteres, trazos e imágenes (incluso dentro de forms XObject, con su caja llevada a la
+    página). objetos: salida de objetos.recorrer(pagina), si ya se calculó."""
     x0, y0, x1, y1 = (float(v) for v in pagina.get_cropbox())
     area = max((x1 - x0) * (y1 - y0), 1.0)
     trazos = imagenes = 0
     regiones = []
-    for obj in pagina.get_objects(max_depth=15):
-        if obj.type == raw.FPDF_PAGEOBJ_PATH:
+    for tipo, (izq, aba, der, arr) in (recorrer(pagina) if objetos is None else objetos):
+        if tipo == raw.FPDF_PAGEOBJ_PATH:
             trazos += 1
-        elif obj.type == raw.FPDF_PAGEOBJ_IMAGE:
+        elif tipo == raw.FPDF_PAGEOBJ_IMAGE:
             imagenes += 1
-            izq, aba, der, arr = obj.get_bounds()
             caja = (max(izq, x0), max(aba, y0), min(der, x1), min(arr, y1))  # recortada a la hoja
             if caja[2] > caja[0] and caja[3] > caja[1]:
                 regiones.append(tuple(float(v) for v in caja))

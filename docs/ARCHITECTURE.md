@@ -127,9 +127,47 @@ igual: las páginas escaneadas quedan con un aviso de "no se leyó".
 **Reglas para las medidas:**
 - Un entero sin unidad no se toma, salvo que la hoja declare la unidad.
 - Un "2,40" en una hoja con "cotas en cm" queda **ambiguo**, sin valor en mm.
-- La escala se registra pero no se usa para medir hasta que haya calibración (Fase 3).
+- La escala se registra pero no se usa para medir. Medir en el dibujo exige calibrar con cotas, y eso hoy
+  solo lo hace `geometria.py`. La calibración general queda para el editor 2D (Fase 7).
 - Una cota leída por OCR toma la confianza **mínima** de sus palabras.
 - El OCR solo se aplica dentro de las zonas de imagen, y se descartan las palabras que se superponen con
   texto digital.
 
 `planos.cotas()` (pantalla Planos y `geometria.leer`) no cambia.
+
+### D9. Vistas y asociación entre vistas (Fase 3)
+
+`muebleia/recognition` hace los pasos 7 y 9 de la §6.2 y la §7 con reglas fijas, sin IA.
+
+**`vistas.detectar`**
+- Agrupa los trazos por cercanía para encontrar los límites de cada dibujo. Descarta el marco de la hoja.
+- Busca rótulos de vista: "VISTA FRONTAL", "PLANTA", "CORTE A-A"… Un "frente" o un "lateral" sueltos no
+  cuentan, porque también son nombres de piezas.
+- En la misma línea del rótulo toma el código del mueble y la escala.
+- Asigna cada rótulo a su dibujo, y cada cota a la vista que la contiene.
+- En una hoja vectorial, un rótulo sin dibujo no es una vista.
+
+**`asociar.evaluar`**
+- Calcula un puntaje explicable con la lista de evidencias a favor y en contra.
+- Criterios: código, dimensiones compatibles según el tipo de vista y alineación en proyección.
+- El nombre del ambiente o del mueble no cuenta (§7).
+- Solo propone: confirma o rechaza una persona.
+
+**Cómo se guarda (`incremental.py`)**
+- Las vistas leídas se guardan y no se modifican.
+- Las correcciones cambian `tipo` o `codigo` y quedan en el historial.
+- Las asociaciones pendientes se recalculan al corregir una vista.
+
+**Versiones de un plano:** las hojas iguales de una versión nueva heredan sus vistas y asociaciones con las
+revisiones hechas.
+
+**Coordenadas:** todo se calcula en la hoja tal como se ve (rotación aplicada). La caja se guarda en % y en
+puntos PDF.
+
+**Forms XObject:** `muebleia/pdf/objetos.py` lleva a la página las cajas de lo que está dentro de un form,
+acumulando sus matrices. pdfium las da en coordenadas del form; se verificó con forms anidados.
+
+**Límites de esta fase:**
+- Las asociaciones se buscan dentro de un mismo documento. Entre documentos distintos es la Fase 4.
+- Las dimensiones de una vista son la cota mayor en cada dirección: es una pista para asociar, no una
+  medida del mueble.

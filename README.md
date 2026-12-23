@@ -79,6 +79,11 @@ En **Proyectos**, al procesar un plano el programa:
 
 Toda medida queda **pendiente de revisión**.
 
+También separa las **vistas** de cada hoja (frente, planta, lateral, corte, interior…). De cada una lee el
+rótulo, el código del mueble y la escala, y le asigna sus cotas. Después propone qué vistas son del mismo
+mueble, con las razones a favor y en contra. Vos confirmás o rechazás cada propuesta y podés corregir el tipo
+o el código de una vista. Lo que leyó el programa se conserva, y cada decisión queda en el historial.
+
 Para leer planos escaneados o fotos hace falta **Tesseract**, que se instala aparte y es gratuito:
 `winget install UB-Mannheim.TesseractOCR`. Si no está instalado, la app funciona igual y avisa qué páginas
 no pudo leer. Tesseract corre en la PC: las imágenes no se envían a ningún servicio externo. Para desactivarlo,

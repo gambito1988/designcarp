@@ -3,18 +3,14 @@ de cierre de la fase), con y sin OCR, sin duplicar medidas al reprocesar ni al v
 import base64
 import json
 import sqlite3
-import sys
-from pathlib import Path
 
 import pytest
 
 import db
 import incremental
 import pdf_sintetico as S
-from muebleia import ocr
+from pdf_sintetico import caja_fraccion
 
-FALSO = Path(__file__).resolve().parents[1] / "fixtures" / "tesseract_falso.py"
-H_PAGINA = 842
 
 VECTORIAL = [
     {"textos": [("PLANO DE DETALLE - COCINA", 50, 800), ("ALACENA", 50, 770), ("Ancho 600 mm", 50, 740),
@@ -40,24 +36,6 @@ def medidas(cliente, documento_id):
                        documento_id)
 
 
-def caja_fraccion(x0, y0, x1, y1):
-    """Caja en puntos PDF (página A4 sin rotar) -> fracciones de la imagen, como las pide el OCR falso."""
-    return {"x0": x0 / 595, "x1": x1 / 595, "y0": (H_PAGINA - y1) / H_PAGINA, "y1": (H_PAGINA - y0) / H_PAGINA}
-
-
-@pytest.fixture
-def sin_ocr(monkeypatch):
-    monkeypatch.setattr(ocr, "buscar_tesseract", lambda: None)
-
-
-@pytest.fixture
-def ocr_falso(monkeypatch):
-    def configurar(palabras):
-        monkeypatch.setenv("TESSERACT_FALSO_PALABRAS", json.dumps(palabras))
-        motor = ocr.MotorTesseract([sys.executable, str(FALSO)])
-        monkeypatch.setattr(incremental.ocr, "motor", lambda preferencia="auto": motor)
-        return motor
-    return configurar
 
 
 def test_pdf_vectorial_produce_medidas_trazables(cliente, sin_ocr):
