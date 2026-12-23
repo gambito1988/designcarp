@@ -85,17 +85,47 @@ del programa, como siempre. Las pruebas la usan para no tocar nunca los datos re
     proceso, y verifica que no modifiquen la carpeta real
 - Los scripts originales siguen funcionando solos (`python test_recetas.py`).
 
-### D6. Reglas constructivas como datos (Fase 5, propuesto)
+### D6. Reglas constructivas como datos (implementado en la Fase 5)
 
-Los valores fijos de `desarme.py` (holgura de 26 mm, junta de 2 mm, fondo de 3 mm, etc.) pasan a ser un
-conjunto de reglas versionado, llamado "default de taller, sin confirmar".
+Los valores fijos de `desarme.py` (holgura de 26 mm, junta de 2 mm, fondo de 3 mm, tabla de bisagras,
+descuentos, tornillos…) son ahora 25 reglas definidas en `muebleia/rules/reglas.py`. Cada una tiene valor,
+unidad, texto, estado (`confirmada` o `sin_confirmar`) y origen.
+
+**Precedencia**, de menor a mayor:
+1. valor habitual del taller, sin confirmar;
+2. reglas del taller (`reglas_constructivas` sin proyecto);
+3. reglas del proyecto;
+4. la placa o el herraje elegidos, si su ficha trae ese dato (§11: el espesor sale del material; holguras,
+   luz, junta y bisagras por alto, de la ficha).
+
+**Versiones:** cada guardado crea una versión nueva, que no se modifica ni se borra (triggers). Guardar
+recalcula los despieces que dependen de esas reglas. Si algo cambió, agrega una versión de despiece con las
+diferencias y con la versión de reglas usada (`recetas_versiones.reglas_id` y un resumen en
+`parametros_json`). Un mueble con un conflicto o un cambio sin revisar no se recalcula.
 
 **Comportamiento:**
-- El despiece se sigue generando igual.
-- Queda marcado como WARNING.
-- No se puede liberar para fabricación hasta que alguien confirme las reglas o elija un herraje concreto.
+- Sin reglas cargadas, el despiece sale con los mismos números que antes (verificado en 192 combinaciones
+  contra la versión anterior de `desarme.py`).
+- Cada regla sin confirmar que el despiece usó es un **BLOCKER** de §16. El borrador se puede usar, pero no
+  se puede liberar para fabricación (eso se exige en la Fase 6). Antes se había propuesto WARNING: la §16
+  define BLOCKER como "impide validar o liberar", que es exactamente esto.
+- Cada pieza dice con qué fórmula salió (con los números) y qué reglas usó.
+- Las perforaciones de bisagra solo se generan si la ficha define diámetro, profundidad, distancia al canto
+  y a los extremos (y el reparto, si hay más de dos). De qué lado van las bisagras se define en el editor
+  (Fase 7).
+
+**Herrajes:** `herrajes_modelos` guarda la ficha. Corregirla carga una versión nueva y las reglas que elegían
+la anterior pasan a la nueva. Lo importado queda "sin verificar" hasta que alguien lo confirma.
+
+**Catálogos:** placas y cantos son filas de `materiales` con categoría (el mismo precio que usan los
+presupuestos). Se exportan e importan en JSON; importar solo agrega.
 
 **Motivo:** no perder una función que ya se usa y, a la vez, cumplir "no inventar holguras" (§10 y §11).
+
+**Pendiente:**
+- Las recetas de `biblioteca.py` (presupuestos) siguen con descuentos escritos en sus fórmulas (26, P−20,
+  P−80). Pasan al motor de reglas en la Fase 6, cuando las recetas generen despieces para fabricar.
+- El montaje del fondo solo admite "aplicado": `desarme.py` no sabe armar un fondo embutido.
 
 ### D7. OCR intercambiable (implementado en la Fase 2; decidido por el usuario)
 

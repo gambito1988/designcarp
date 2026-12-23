@@ -15,6 +15,7 @@ from datetime import date, datetime
 
 from flask import Blueprint, jsonify, request
 
+import catalogo
 import desarme
 import geometria
 import normalizador
@@ -24,13 +25,14 @@ from muebleia import eventos, ocr
 from muebleia.pdf import pagina as lectura_pdf
 from muebleia.recognition import asociar, identidad
 from muebleia.recognition import vistas as reconocer_vistas
+from muebleia.rules import catalogo as fichas
+from muebleia.rules import reglas as R
 from planos import CANDADO, CARPETA, borrar_archivos, cotas, guardar_archivos, pagina_de, preparar, texto_de
 
 rutas = Blueprint("incremental", __name__, url_prefix="/api/incremental")
 VERSION_MOTOR = "1.3.0"  # 1.1.0: lectura de página (Fase 2); 1.2.0: vistas (Fase 3); 1.3.0: hallazgos (Fase 4)
-# Perfil constructivo por defecto cuando el proyecto no tiene uno propio (ver perfil_de()).
-# espesor/luz/retiro en mm; fondo en décimas de mm (el mismo /10 que ya usa desarme.ver()).
-PERFIL_DEFAULT = {"espesor": 18, "luz": 3, "retiro": 0, "fondo": 30}
+# Los cuatro valores del "perfil constructivo" (Fase 1) son ahora reglas de muebleia.rules.reglas (Fase 5).
+PERFIL = ("espesor", "luz", "retiro", "fondo")
 
 
 def cuerpo():
@@ -371,10 +373,99 @@ def bloqueos_de(instancia_id):
 
 
 def perfil_de(proyecto_id):
-    """El perfil constructivo más reciente del proyecto, o el default de desarme.py si no cargó uno."""
-    propio = filas("SELECT * FROM perfiles_constructivos WHERE proyecto_id=? ORDER BY id DESC LIMIT 1", proyecto_id)
-    p = propio[0] if propio else PERFIL_DEFAULT
-    return {"espesor": p["espesor"], "luz": p["luz"], "retiro": p["retiro"], "fondo": p["fondo"] / 10}
+    """Los cuatro valores del perfil constructivo (compatibilidad con la Fase 1), tomados de las reglas vigentes."""
+    v = catalogo.vigentes(proyecto_id)["reglas"]
+    return {k: v[k]["valor"] for k in PERFIL}
+
+
+def _calcular(proyecto_id, lectura, ajustes=None):
+    """Despiece de una lectura con las reglas vigentes del proyecto y los ajustes de este mueble.
+
+    Devuelve (reglas vigentes, resultado de desarme.desarmar, validación de §16)."""
+    vig = catalogo.vigentes(proyecto_id)
+    vig = {**vig, "reglas": {k: dict(r) for k, r in vig["reglas"].items()}}
+    for k, valor in (ajustes or {}).items():
+        vig["reglas"][k].update(valor=valor, estado="confirmada", origen="ajuste de este mueble")
+    v = R.valores(vig)
+    resultado = desarme.desarmar(lectura, v["espesor"], None, v["luz"], v["retiro"], v["fondo"], reglas=v,
+                                 herrajes=vig["herrajes"])
+    validacion = R.validar(vig, resultado["reglas_usadas"])
+    puertas = [p for m in lectura["modulos"] for p in m["puertas"]]
+    validacion += [{"nivel": "BLOCKER", "clave": "bisagra", "texto": t}
+                   for t in fichas.fuera_de_rango(vig["herrajes"].get("bisagra"), puertas)]
+    return vig, resultado, validacion
+
+
+def _ajustes(opciones):
+    """Valores puntuales para un mueble (espesor, luz, retiro, fondo), validados como cualquier regla."""
+    salida = {}
+    for k, valor in (opciones or {}).items():
+        if k not in PERFIL:
+            raise Error(f"No se puede ajustar '{k}' para un mueble: cambialo en las reglas.")
+        try:
+            salida[k] = R.validar_valor(k, valor)
+        except ValueError as e:
+            raise Error(str(e))
+    return salida
+
+
+def _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, motivo, cambios=None):
+    siguiente = fila("SELECT COALESCE(MAX(version), 0) AS v FROM recetas_versiones WHERE instancia_id=?",
+                     instancia["id"])["v"] + 1
+    usadas = resultado["reglas_usadas"]
+    parametros = {**{k: vig["reglas"][k]["valor"] for k in PERFIL}, "ajustes": ajustes,
+                  "reglas": {"taller": vig["reglas_taller_id"], "proyecto": vig["reglas_proyecto_id"],
+                             "version_taller": vig["version_taller"], "version_proyecto": vig["version_proyecto"]},
+                  "reglas_vigentes": {k: {c: vig["reglas"][k][c] for c in ("valor", "estado", "origen")}
+                                      for k in usadas},
+                  "elegidos": vig["elegidos"]}
+    vid = insertar("recetas_versiones", instancia_id=instancia["id"], version=siguiente,
+                   reglas_id=vig["reglas_proyecto_id"] or vig["reglas_taller_id"],
+                   parametros_json=json.dumps(parametros, ensure_ascii=False),
+                   despiece_json=json.dumps({"piezas": resultado["piezas"], "herrajes": resultado["herrajes"],
+                                             "avisos": resultado["avisos"], "profundidad": resultado["profundidad"],
+                                             "reglas_usadas": usadas, "validacion": validacion,
+                                             "cambios": cambios or [], "lectura": lectura}, ensure_ascii=False),
+                   estado="borrador", motivo=motivo, creado=datetime.now().isoformat())
+    return vid, siguiente
+
+
+def _diferencias(antes, despues):
+    """Qué piezas y herrajes cambiaron entre dos despieces: [{"que", "antes", "despues"}]."""
+    def numerar(lista, clave, texto):  # dos puertas del mismo módulo: "Puerta" y "Puerta (2)"
+        salida, vistos = {}, {}
+        for x in lista:
+            k = clave(x)
+            vistos[k] = vistos.get(k, 0) + 1
+            salida[(k[0], k[1] + (f" ({vistos[k]})" if vistos[k] > 1 else ""))] = texto(x)
+        return salida
+
+    def piezas(d):
+        return numerar(d["piezas"], lambda p: (p["modulo"], p["nombre"]),
+                       lambda p: f"{p['cantidad']} × {p['largo']} × {p['ancho']}")
+
+    def herrajes(d):
+        return numerar(d["herrajes"], lambda h: (h["modulo"], h["rol"]), lambda h: f"{h['cantidad']} {h['nombre']}")
+    salida = []
+    for a, b in ((piezas(antes), piezas(despues)), (herrajes(antes), herrajes(despues))):
+        for k in list(a) + [k for k in b if k not in a]:
+            if a.get(k) != b.get(k):
+                salida.append({"que": f"{k[0]} · {k[1]}", "antes": a.get(k), "despues": b.get(k)})
+    return salida
+
+
+def _desactualizado(version, vig):
+    """Las reglas que usó una versión de despiece, ¿siguen valiendo lo mismo?"""
+    p = json.loads(version["parametros_json"])
+    if "reglas_vigentes" not in p:  # despiece anterior a la Fase 5
+        return [k for k in PERFIL if p.get(k) != vig["reglas"][k]["valor"]]
+    distintas = [k for k, r in p["reglas_vigentes"].items()
+                 if (r["valor"], r["estado"]) != (vig["reglas"][k]["valor"], vig["reglas"][k]["estado"])
+                 and k not in (p.get("ajustes") or {})]
+    for s in ("bisagra", "corredera", "placa_caja", "placa_fondo"):
+        if (p.get("elegidos") or {}).get(s) != vig["elegidos"].get(s):
+            distintas.append(s)
+    return distintas
 
 
 def confirmar_instancia(instancia_id, opciones=None):
@@ -394,26 +485,95 @@ def confirmar_instancia(instancia_id, opciones=None):
     if not origen:
         raise Error("Esta instancia no viene de un cuerpo reconocido por geometría (dibujo vectorial): "
                      "no hay medidas leídas para generar un despiece automático. Usá una receta manualmente.")
-    plano_id, numero_pagina = origen
     instancia = fila("SELECT * FROM muebles_instancias WHERE id=?", instancia_id)
-    perfil = {**perfil_de(instancia["proyecto_id"]), **(opciones or {})}
+    ajustes = _ajustes(opciones)
+    lectura = _leer_geometria(*origen)
+    vig, resultado, validacion = _calcular(instancia["proyecto_id"], lectura, ajustes)
+    vid, siguiente = _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes,
+                                      "generado desde el plano (geometría)")
+    actualizar("muebles_instancias", instancia_id, estado="confirmada", actualizado=datetime.now().isoformat())
+    eventos.registrar(instancia["proyecto_id"], "instancia", instancia_id, "despiece_generado",
+                      {"estado": instancia["estado"]},
+                      {"estado": "confirmada", "version": siguiente, "perfil": {k: vig["reglas"][k]["valor"] for k in PERFIL},
+                       "reglas": {"taller": vig["version_taller"], "proyecto": vig["version_proyecto"]},
+                       "bloqueos_de_reglas": sum(v["nivel"] == "BLOCKER" for v in validacion)})
+    db().commit()
+    return {"id": vid, "version": siguiente}
+
+
+def _leer_geometria(plano_id, numero_pagina):
     plano = fila("SELECT * FROM planos WHERE id=?", plano_id)
     marcadas = pagina_de(plano_id, numero_pagina, cotas)
     with CANDADO:
-        lectura = geometria.leer(CARPETA / plano["archivo"], numero_pagina, marcadas)
-    resultado = desarme.desarmar(lectura, perfil["espesor"], None, perfil["luz"], perfil["retiro"], perfil["fondo"])
-    siguiente = fila("SELECT COALESCE(MAX(version), 0) AS v FROM recetas_versiones WHERE instancia_id=?",
-                     instancia_id)["v"] + 1
-    vid = insertar("recetas_versiones", instancia_id=instancia_id, version=siguiente,
-                   parametros_json=json.dumps(perfil),
-                   despiece_json=json.dumps({"piezas": resultado["piezas"], "herrajes": resultado["herrajes"],
-                                             "avisos": resultado["avisos"], "profundidad": resultado["profundidad"]}),
-                   estado="borrador", motivo="generado desde el plano (geometría)", creado=datetime.now().isoformat())
-    actualizar("muebles_instancias", instancia_id, estado="confirmada", actualizado=datetime.now().isoformat())
-    eventos.registrar(instancia["proyecto_id"], "instancia", instancia_id, "despiece_generado",
-                      {"estado": instancia["estado"]}, {"estado": "confirmada", "version": siguiente, "perfil": perfil})
-    db().commit()
-    return {"id": vid, "version": siguiente}
+        return geometria.leer(CARPETA / plano["archivo"], numero_pagina, marcadas)
+
+
+def recalcular_instancia(instancia_id, motivo):
+    """Vuelve a calcular el último despiece de un mueble con las reglas vigentes (§21: cambio de espesor,
+    material o herraje). Nunca pisa: si algo cambió, agrega una versión con las diferencias. No hace commit.
+
+    Devuelve {"instancia", "nombre", "resultado": "recalculado"|"sin_cambios"|"omitido", ...}."""
+    instancia = fila("SELECT * FROM muebles_instancias WHERE id=?", instancia_id)
+    base = {"instancia": instancia_id, "nombre": instancia["nombre"]}
+    ultima = filas("SELECT * FROM recetas_versiones WHERE instancia_id=? ORDER BY version DESC LIMIT 1", instancia_id)
+    if not ultima:
+        return {**base, "resultado": "omitido", "motivo": "todavía no tiene despiece"}
+    ultima = ultima[0]
+    bloqueos = bloqueos_de(instancia_id)
+    if bloqueos:
+        return {**base, "resultado": "omitido", "motivo": "; ".join(b["texto"] for b in bloqueos)}
+    despiece, parametros = json.loads(ultima["despiece_json"]), json.loads(ultima["parametros_json"])
+    lectura = despiece.get("lectura")
+    if lectura is None:  # despiece anterior a la Fase 5: se vuelve a leer el plano
+        origen = _origen_geometria(instancia_id)
+        if not origen:
+            return {**base, "resultado": "omitido", "motivo": "no se encuentra el plano de donde salió"}
+        lectura = _leer_geometria(*origen)
+    ajustes = parametros.get("ajustes") or {}
+    try:
+        vig, resultado, validacion = _calcular(instancia["proyecto_id"], lectura, ajustes)
+    except Error as e:
+        return {**base, "resultado": "omitido", "motivo": str(e)}
+    cambios = _diferencias(despiece, resultado)
+    if not cambios and despiece.get("validacion") == validacion and not _desactualizado(ultima, vig):
+        return {**base, "resultado": "sin_cambios"}
+    vid, siguiente = _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, motivo, cambios)
+    eventos.registrar(instancia["proyecto_id"], "instancia", instancia_id, "despiece_recalculado",
+                      {"version": ultima["version"]},
+                      {"version": siguiente, "motivo": motivo, "cambios": len(cambios),
+                       "reglas": {"taller": vig["version_taller"], "proyecto": vig["version_proyecto"]}})
+    return {**base, "resultado": "recalculado", "version": siguiente, "cambios": cambios}
+
+
+def recalcular_proyecto(proyecto_id, motivo):
+    salida = []
+    for i in filas("""SELECT DISTINCT i.id FROM muebles_instancias i JOIN recetas_versiones v ON v.instancia_id=i.id
+                      WHERE i.proyecto_id=? AND i.estado NOT IN ('fusionada','descartada') ORDER BY i.id""",
+                   proyecto_id):
+        salida.append(recalcular_instancia(i["id"], motivo))
+    return salida
+
+
+def guardar_reglas(proyecto_id, f):
+    """Guarda una versión nueva de reglas (del taller si proyecto_id es None), la deja en el historial y
+    recalcula los despieces que dependen de ella. Todo en una transacción."""
+    if proyecto_id is not None:
+        fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    antes = catalogo.vigentes(proyecto_id)
+    rid = catalogo.guardar(proyecto_id, f, f.get("nombre") or "", f.get("motivo") or "")
+    despues = catalogo.vigentes(proyecto_id)
+    a, d = R.cambios(antes, despues)
+    if not a and not d and not f.get("forzar"):
+        db().rollback()
+        raise Error("No cambió ninguna regla.")
+    version = fila("SELECT version FROM reglas_constructivas WHERE id=?", rid)["version"]
+    eventos.registrar(proyecto_id, "reglas", rid, "reglas_guardadas", a,
+                      {**d, "version": version, "ambito": "proyecto" if proyecto_id else "taller"})
+    motivo = (f"reglas {'del proyecto' if proyecto_id else 'del taller'} v{version}"
+              + (f": {f['motivo']}" if f.get("motivo") else ""))
+    proyectos = [proyecto_id] if proyecto_id is not None else [p["id"] for p in filas("SELECT id FROM proyectos")]
+    recalculos = [r for p in proyectos for r in recalcular_proyecto(p, motivo)]
+    return {"id": rid, "version": version, "recalculos": recalculos}
 
 
 COLUMNAS_LECTURA = ("tipo_contenido", "ancho_pt", "alto_pt", "transformacion_json", "metricas_json", "ocr_json",
@@ -1113,6 +1273,7 @@ def ver_documento(documento_id):
 @rutas.get("/proyectos/<int:proyecto_id>/instancias")
 def listar_instancias(proyecto_id):
     instancias = filas("SELECT * FROM muebles_instancias WHERE proyecto_id=? ORDER BY id", proyecto_id)
+    vig = catalogo.vigentes(proyecto_id)
     for i in instancias:
         i["candidatos"] = [c for c in filas("""SELECT * FROM posibles_coincidencias
                            WHERE (instancia_nueva_id=? OR instancia_existente_id=?) AND estado_revision='pendiente'""",
@@ -1131,6 +1292,12 @@ def listar_instancias(proyecto_id):
                               WHERE vi.instancia_id=? AND vi.estado_revision<>'rechazada' AND v.vigente=1
                               ORDER BY vi.id""", i["id"])
         i["bloqueos"] = bloqueos_de(i["id"])
+        if i["versiones"]:
+            ultima = i["versiones"][0]
+            i["validacion"] = json.loads(ultima["despiece_json"]).get("validacion", [])
+            i["reglas_cambiadas"] = _desactualizado(ultima, vig)
+        else:
+            i["validacion"], i["reglas_cambiadas"] = [], []
     return jsonify(instancias)
 
 
@@ -1183,17 +1350,53 @@ def ver_perfil(proyecto_id):
 
 @rutas.post("/proyectos/<int:proyecto_id>/perfil")
 def guardar_perfil(proyecto_id):
+    """Compatibilidad con la Fase 1: guarda los cuatro valores como reglas del proyecto (confirmadas)."""
     fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
     f = cuerpo()
     antes = perfil_de(proyecto_id)
-    pid = insertar("perfiles_constructivos", proyecto_id=proyecto_id,
-                   nombre=texto(f.get("nombre") or "Perfil del proyecto", "nombre"),
-                   espesor=numero(f.get("espesor") or "18", 0), luz=numero(f.get("luz") or "3", 0, True),
-                   retiro=numero(f.get("retiro") or "0", 0, True), fondo=numero(f.get("fondo") or "3", 1, True),
-                   creado=date.today().isoformat())
-    eventos.registrar(proyecto_id, "perfil", pid, "perfil_guardado", antes, perfil_de(proyecto_id))
+    valores = {"espesor": numero(f.get("espesor") or "18", 0), "luz": numero(f.get("luz") or "3", 0, True),
+               "retiro": numero(f.get("retiro") or "0", 0, True), "fondo": numero(f.get("fondo") or "3", 1, True) / 10}
+    rid = catalogo.guardar(proyecto_id, {"valores": valores}, f.get("nombre") or "Perfil del proyecto",
+                           "perfil constructivo")
+    eventos.registrar(proyecto_id, "perfil", rid, "perfil_guardado", antes, perfil_de(proyecto_id))
+    recalcular_proyecto(proyecto_id, "perfil constructivo del proyecto")
     db().commit()
     return jsonify(perfil_de(proyecto_id))
+
+
+@rutas.get("/proyectos/<int:proyecto_id>/reglas")
+def ver_reglas(proyecto_id):
+    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    return jsonify(catalogo.vista(proyecto_id))
+
+
+@rutas.post("/proyectos/<int:proyecto_id>/reglas")
+def guardar_reglas_proyecto(proyecto_id):
+    r = guardar_reglas(proyecto_id, cuerpo())
+    db().commit()
+    return jsonify({**r, "reglas": catalogo.vista(proyecto_id)})
+
+
+@rutas.get("/reglas")
+def ver_reglas_taller():
+    return jsonify(catalogo.vista(None))
+
+
+@rutas.post("/reglas")
+def guardar_reglas_taller():
+    r = guardar_reglas(None, cuerpo())
+    db().commit()
+    return jsonify({**r, "reglas": catalogo.vista(None)})
+
+
+@rutas.post("/instancias/<int:instancia_id>/recalcular")
+def recalcular(instancia_id):
+    r = recalcular_instancia(instancia_id, "recalculado a pedido")
+    if r["resultado"] == "omitido":
+        db().rollback()
+        raise Error(f"No se recalculó: {r['motivo']}.")
+    db().commit()
+    return jsonify(r)
 
 
 # --- ambientes (Fase 1) e historial de cambios ---

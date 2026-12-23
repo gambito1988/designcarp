@@ -1,5 +1,6 @@
 """Biblioteca de recetas de muebles frecuentes. Medidas y descuentos iniciales: revisarlos en el taller."""
 from db import filas, insertar
+from migraciones.m006_reglas_catalogos import FAMILIAS  # familia paramétrica de cada receta (§10)
 
 # clave -> (nombre, unidad, espesor en décimas de mm, largo, ancho)
 MATERIALES = {
@@ -180,7 +181,7 @@ def cargar():
         if nombre in existentes:
             continue
         rid = insertar("recetas", nombre=nombre, ancho=a, alto=alto, prof=prof, espesor=180, zocalo=z, luz=30,
-                       puertas=np, estantes=ne, cajones=nc, horas=0)
+                       puertas=np, estantes=ne, cajones=nc, horas=0, familia=FAMILIAS.get(nombre, ""))
         for tipo, det, mat, cant, largo, ancho, canto, cl, ca in lineas:
             insertar("receta_lineas", receta_id=rid, tipo=tipo, nombre=det, material_id=ids[MATERIALES[mat][0]],
                      cantidad=cant, largo=largo, ancho=ancho,

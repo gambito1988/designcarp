@@ -25,6 +25,7 @@ function avisar(mensaje, tipo = "error") {
 
 async function recargar() {
   datos = await api("datos");
+  catalogoDatos = null; // el catálogo usa los materiales: se vuelve a pedir al verlo
   dibujar();
 }
 
@@ -52,7 +53,14 @@ function formMaterial(m) {
     campo("precio", "Precio ($)", m ? dec(v.precio, 2) : "") +
     lista("veta", "Veta (placas)", [[0, "Sin veta: se puede girar"], [1, "Con veta: no girar"]], v.veta || 0) +
     campo("espesor", "Espesor (mm, placas)", v.espesor ? dec(v.espesor, 1) : "", "") +
-    campo("largo", "Largo de placa (mm)", v.largo || "", "") + campo("ancho", "Ancho de placa (mm)", v.ancho || "", ""),
+    campo("largo", "Largo de placa (mm)", v.largo || "", "") + campo("ancho", "Ancho de placa (mm)", v.ancho || "", "") +
+    lista("categoria", "Categoría en el catálogo", [["", "Sin categoría"], ["placa", "Placa"], ["canto", "Canto"], ["herraje", "Herraje"], ["otro", "Otro"]], v.categoria || "", "") +
+    campo("codigo", "Código", v.codigo || "", "") + campo("fabricante", "Fabricante", v.fabricante || "", "") +
+    campo("material", "Material (melamina, MDF…)", v.material || "", "") + campo("acabado", "Acabado", v.acabado || "", "") +
+    lista("disponible", "Disponibilidad", [[1, "Disponible"], [0, "No disponible"]], v.disponible ?? 1, "") +
+    campo("canto_espesor", "Espesor del canto (mm)", v.canto_espesor ? dec(v.canto_espesor, 1) : "", "") +
+    campo("canto_ancho", "Ancho del canto (mm)", v.canto_ancho || "", "") +
+    campo("compatibilidad", "Compatible con (cantos)", v.compatibilidad || "", ""),
     m ? "Guardar cambios" : "Agregar material") + (m ? `<p>${boton("material", "", "Cancelar")}</p>` : "");
 }
 
@@ -238,9 +246,10 @@ const VISTAS = {
       <p class="suave">Completa solo los materiales sin precio. Son de internet (04/12/2026) o estimados: reemplazalos por los de tu proveedor antes de presupuestar.</p>` +
       formMaterial(datos.materiales.find((m) => m.id === material)) +
       tabla(["Material", "Unidad", "Espesor", "Placa", "Precio", "Actualizado", ""], datos.materiales.map((m) =>
-        `<tr><td>${esc(m.nombre)}</td><td>${m.unidad}</td><td>${m.espesor ? dec(m.espesor, 1) + " mm" : ""}</td>
+        `<tr><td>${esc(m.nombre)}${m.categoria ? ` <span class="etiqueta leido">${esc(m.categoria)}</span>` : ""}${m.codigo ? `<br><span class="suave">${esc(m.codigo)}${m.fabricante ? " · " + esc(m.fabricante) : ""}</span>` : ""}${m.disponible === 0 ? '<br><span class="rojo">No disponible</span>' : ""}</td><td>${m.unidad}</td><td>${m.espesor ? dec(m.espesor, 1) + " mm" : ""}</td>
          <td>${m.largo ? `${m.largo} × ${m.ancho}` : ""}</td><td>${entradaPrecio("materiales", m.id, m.precio, m.nombre)}${m.precio ? "" : `<br><span class="rojo">Falta precio</span>`}${m.origen ? `<br><span class="etiqueta supuesto">Ejemplo · ${esc(m.origen)}</span>` : ""}</td>
-         <td>${m.precio ? dia(m.actualizado) : ""}</td><td>${boton("material", m.id, "Editar")} ${boton("borrar", "materiales/" + m.id, "Borrar")}</td></tr>`), "Sin materiales.");
+         <td>${m.precio ? dia(m.actualizado) : ""}</td><td>${boton("material", m.id, "Editar")} ${boton("borrar", "materiales/" + m.id, "Borrar")}</td></tr>`), "Sin materiales.") +
+      vistaCatalogo();
   },
   Planos() {
     const subir = `<div class="panel-form"><label>Subir planos: PDF, JPG o PNG (podés elegir varios)<input type="file" id="pdf" accept="application/pdf,image/jpeg,image/png" multiple></label></div>`;

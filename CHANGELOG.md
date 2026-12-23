@@ -1,6 +1,35 @@
 # CHANGELOG
 
-## [Sin publicar] — rama `muebleia/fase-4`
+## [Sin publicar] — rama `muebleia/fase-5`
+
+### Fase 5 — Reglas constructivas y catálogos
+- **`muebleia/rules/reglas.py`:** los 25 valores fijos de `desarme.py` son reglas con valor, unidad, estado
+  y origen. Se resuelven por capas: valor habitual del taller (sin confirmar), reglas del taller, reglas del
+  proyecto, y la placa o el herraje elegidos.
+- **`muebleia/rules/catalogo.py`:** fichas de bisagras y correderas. La cantidad de bisagras, la luz, la
+  junta, la holgura y los largos de corredera salen de la ficha. Las cazoletas se perforan solo si la ficha lo
+  define.
+- **`desarme.py`:** acepta reglas y herrajes. Cada pieza dice su fórmula y las reglas que usó. Sin reglas da
+  los mismos números de siempre (verificado en 192 combinaciones).
+- **Versiones:** guardar reglas crea una versión nueva que no se modifica ni se borra, y recalcula los
+  despieces que dependen de ella (§21: cambio de espesor, material o herraje). Cada versión de despiece guarda
+  con qué reglas se calculó y qué cambió.
+- **Bloqueos:** toda regla sin confirmar que usa un despiece es un BLOCKER: se puede usar el borrador, pero no
+  liberarlo para fabricación.
+- **Migración 006:** datos de catálogo en `materiales`, tablas `herrajes_modelos` y `reglas_constructivas`,
+  `recetas_versiones.reglas_id` y `recetas.familia`. Los perfiles constructivos pasan a ser reglas.
+- **API nueva:**
+  - `GET/POST /api/incremental/proyectos/<id>/reglas` y `GET/POST /api/incremental/reglas` (taller);
+  - `POST /api/incremental/instancias/<id>/recalcular`;
+  - `/api/catalogo` con herrajes, exportar e importar.
+- **Interfaz:**
+  - reglas del proyecto y del taller, con el estado y el origen de cada valor;
+  - catálogo de herrajes en Materiales;
+  - el despiece muestra fórmulas, perforaciones, herrajes, cambios y bloqueos.
+  - Capturas en `docs/capturas/fase5-despiece.png` y `docs/capturas/fase5-catalogo.png`.
+- **Pruebas:** 28 nuevas.
+
+## Fase 4 — rama `muebleia/fase-4`
 
 ### Fase 4 — Reconocimiento incremental
 - **`muebleia/recognition/identidad.py`:** decide si lo que trae un plano es un mueble que ya está en el

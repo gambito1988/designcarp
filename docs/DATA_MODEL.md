@@ -20,6 +20,7 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | 3 | `m003_lectura_pdf` | Agrega la lectura de cada página en `paginas` (tipo, tamaño, transformación, métricas, OCR, texto leído por OCR), `evidencias.bbox_pdf`, `documentos.metadatos_json` (inmutable) y la tabla `medidas` (§16), cuyos valores no se pueden modificar. |
 | 4 | `m004_vistas` | Agrega a `vistas` lo leído de cada vista (tipo, rótulo, código, referencia, caja en puntos PDF, límites, escala, unidad), con lo leído inmutable, y crea `asociaciones_vistas` y `vistas_instancias`. |
 | 5 | `m005_hallazgos` | Agrega `paginas.version_motor`, `observaciones.vigente` y `vistas.vigente` (lo leído con un motor anterior queda guardado, no vigente), `vistas_instancias.hallazgo_id`, y crea `hallazgos` (con lo encontrado inmutable) y `hallazgos_vistas`. |
+| 6 | `m006_reglas_catalogos` | Agrega a `materiales` los datos de catálogo, crea `herrajes_modelos` y `reglas_constructivas` (versiones inmutables), pasa los perfiles constructivos a reglas, agrega `recetas_versiones.reglas_id` y `recetas.familia`. |
 
 ## Tablas
 
@@ -29,10 +30,10 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 |---|---|---|
 | `config` | ajustes clave → valor | — |
 | `clientes` | clientes del taller | — |
-| `materiales` | placas, cantos, herrajes y otros, con precio, medida de placa y veta | — |
+| `materiales` | placas, cantos, herrajes y otros, con precio, medida de placa y veta. Desde la Fase 5, datos de catálogo: `categoria` (placa, canto, herraje, otro), código, fabricante, material, acabado, `disponible`, `canto_espesor` (décimas de mm), `canto_ancho`, `compatibilidad` | — |
 | `presupuestos` | trabajo cotizado, con una copia de la configuración del momento | → `clientes` |
 | `items` | renglones del presupuesto | → `presupuestos` (cascade), → `muebles` |
-| `recetas`, `receta_lineas` | plantillas paramétricas con fórmulas | → `materiales` |
+| `recetas`, `receta_lineas` | plantillas paramétricas con fórmulas; `recetas.familia` (§10: placard, alacena, bajo_mesada, vanitory, biblioteca, escritorio, vestidor, guardado) | → `materiales` |
 | `muebles` | mueble **dentro de un presupuesto** (guarda su propio despiece) | → `presupuestos`, → `muebles_instancias` |
 | `planos` | archivo subido (PDF; las imágenes se guardan junto a un PDF derivado) | — |
 
@@ -55,8 +56,10 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | `muebles_instancias` | FurnitureInstance | `fingerprint` (medidas redondeadas a 50 mm), estado, → `ambientes` |
 | `posibles_coincidencias` | (asociación pendiente) | puntaje con sus razones; las resuelve una persona |
 | `procesamientos` | processing_runs | versión del motor, resumen y errores. Un procesamiento que falla deshace todo lo que hizo y queda como `fallido`. |
-| `recetas_versiones` | RecipeRevision (preliminar) | `UNIQUE(instancia_id, version)`; por ahora solo el estado `borrador` (Fase 6) |
-| `perfiles_constructivos` | ConstructionRuleSet (preliminar) | uno nuevo por cada vez que se guarda; vale el último (Fase 5) |
+| `recetas_versiones` | RecipeRevision (preliminar) | `UNIQUE(instancia_id, version)`; por ahora solo el estado `borrador` (Fase 6). Desde la Fase 5: `reglas_id` (versión de reglas usada); `parametros_json` guarda las reglas usadas con valor, estado y origen, los ajustes del mueble y lo elegido; `despiece_json` guarda la lectura, la validación (BLOCKER/WARNING), las reglas usadas y los cambios respecto de la versión anterior. |
+| `perfiles_constructivos` | (reemplazada) | Se conserva. La migración 006 copió cada fila como versión de `reglas_constructivas`; ya no se escribe. |
+| `reglas_constructivas` | ConstructionRuleSet | Una versión por guardado, del taller (`proyecto_id` NULL) o de un proyecto. `valores_json` (lo cargado), `confirmadas_json` (valores habituales confirmados sin cambiarlos), `selecciones_json` (placa de caja, de frentes y de fondo, cantos, bisagra, corredera), `motivo`. **No se modifica ni se borra** (triggers). |
+| `herrajes_modelos` | catálogo de herrajes (§10) | tipo (bisagra, corredera, otro), fabricante, modelo, material de precio, ficha, `parametros_json` (datos de la ficha), accesorios, `estado` (sin_confirmar o confirmado), `origen` (usuario o importado), `activo`, `reemplaza_id`. La ficha no se modifica: se carga una versión nueva. |
 | `eventos_cambio` | change_events | entidad, tipo, antes y después en JSON, usuario, fecha. **Solo se agregan filas** (triggers). |
 | `migraciones_aplicadas` | — | número, descripción, fecha y copia previa de cada migración |
 
@@ -84,7 +87,10 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | `instancia_fusionada`, `coincidencia_rechazada` | al decidir si dos muebles son el mismo (incluye puntaje y razones) |
 | `instancia_descartada` | al descartar un mueble |
 | `despiece_generado` | al generar un despiece (incluye el perfil usado) |
-| `perfil_guardado` | al guardar el perfil constructivo |
+| `perfil_guardado` | al guardar el perfil constructivo (desde la Fase 5 guarda reglas del proyecto) |
+| `reglas_guardadas` | al guardar una versión de reglas (del proyecto, o del taller con `proyecto_id` vacío): reglas antes y después |
+| `despiece_recalculado` | al recalcular un despiece por un cambio de reglas, placa o herraje: versiones y cantidad de cambios |
+| `herraje_cargado`, `herraje_corregido`, `herraje_confirmado`, `herraje_desactivado`, `catalogo_importado` | cambios del catálogo (sin proyecto) |
 | `vista_corregida`, `vista_confirmada` | al corregir el tipo o el código de una vista, o al confirmar lo leído |
 | `asociacion_confirmada`, `asociacion_rechazada` | al decidir si dos vistas son del mismo mueble (incluye el motivo y los vínculos nuevos) |
 | `hallazgo_resuelto` | al revisar un hallazgo de la bandeja: estado y motivo antes; decisión, mueble, puntaje y factores después |

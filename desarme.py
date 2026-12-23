@@ -12,86 +12,163 @@ import geometria
 from db import Error, db, fila, filas, insertar, numero, texto
 from muebles import borrador, guardar_mueble
 from planos import CANDADO, CARPETA, cotas, pagina_de
-from recetas import bisagras
+from muebleia.rules.catalogo import perforaciones_bisagra
+from muebleia.rules.reglas import VALORES_TALLER, por_alto
 
 rutas = Blueprint("desarme", __name__, url_prefix="/api")
 
 ROLES = ("caja", "frente", "fondo", "canto", "canto2", "bisagra", "bisagra_ancha", "corredera", "tirador", "soporte", "barral",
          "tornillo", "tornillo_fondo")
-HOLGURA = 26  # correderas telescópicas estándar: 13 mm por lado
-JUNTA = 2  # separación entre la puerta cerrada y el cuerpo
+# Valores habituales del taller, SIN CONFIRMAR (Fase 5): ahora son reglas de muebleia.rules.reglas.
+HOLGURA = VALORES_TALLER["holgura_corredera"]  # correderas telescópicas estándar: 13 mm por lado
+JUNTA = VALORES_TALLER["junta"]  # separación entre la puerta cerrada y el cuerpo
 
 
-def desarmar(lectura, e=18, prof=None, luz=3, retiro=0, fondo=3):
+def desarmar(lectura, e=18, prof=None, luz=3, retiro=0, fondo=3, reglas=None, herrajes=None):
     """e: espesor de placa; prof: total, con puerta y fondo; luz: separación entre frentes;
-    retiro: por lado en cajones detrás de puertas; fondo: espesor del fondo, aplicado por detrás."""
+    retiro: por lado en cajones detrás de puertas; fondo: espesor del fondo, aplicado por detrás.
+
+    reglas: {clave: valor} de muebleia.rules.reglas (sin reglas: los valores habituales, como siempre).
+    herrajes: {"bisagra": modelo, "corredera": modelo} elegidos, con su ficha (nombres y mecanizados).
+    Cada pieza dice con qué fórmula salió y qué reglas usó; el resultado dice todas las reglas usadas."""
     prof = prof or lectura["profundidad"]
     if not prof:
         raise Error("El plano no indica la profundidad: cargala.")
-    piezas, herrajes, avisos = [], [], list(lectura["avisos"])
+    # los cuatro valores de siempre llegan como argumentos (pantalla de Planos o perfil): mandan sobre las reglas
+    r = {**VALORES_TALLER, **(reglas or {}), "espesor": e, "luz": luz, "retiro": retiro, "fondo": fondo}
+    herrajes = herrajes or {}
+    usadas = {"espesor", "fondo", "fondo_montaje"}
+    piezas, lista_herrajes, avisos = [], [], list(lectura["avisos"])
 
-    def pieza(mod, nombre, cantidad, largo, ancho, rol="caja", cantos=(1, 0), canto="canto", origen="regla"):
+    def R(clave):
+        usadas.add(clave)
+        return r[clave]
+
+    def pieza(mod, nombre, cantidad, largo, ancho, rol="caja", cantos=(1, 0), canto="canto", origen="regla",
+              formula=("", ""), claves=()):
         if cantidad:
             if largo <= 0 or ancho <= 0:
                 raise Error(f"{mod} · {nombre}: la medida dio {largo} x {ancho} mm. Revisá profundidad y retiro.")
             piezas.append({"modulo": mod, "nombre": nombre, "cantidad": cantidad, "largo": round(largo),
                            "ancho": round(ancho), "rol": rol, "canto": canto if any(cantos) else "",
-                           "cantos_l": cantos[0], "cantos_a": cantos[1], "origen": origen})
+                           "cantos_l": cantos[0], "cantos_a": cantos[1], "origen": origen,
+                           "formula": {"largo": formula[0], "ancho": formula[1]}, "reglas": list(claves)})
+            return piezas[-1]
 
     def herraje(mod, nombre, rol, cantidad, motivo, origen="regla"):
         if cantidad:
-            herrajes.append({"modulo": mod, "nombre": nombre, "rol": rol, "cantidad": cantidad,
-                             "motivo": motivo, "origen": origen})
+            lista_herrajes.append({"modulo": mod, "nombre": nombre, "rol": rol, "cantidad": cantidad,
+                                   "motivo": motivo, "origen": origen})
 
+    bisagra, corredera_modelo = herrajes.get("bisagra"), herrajes.get("corredera")
     modulos = lectura["modulos"]
     for m in modulos:
         n, W, H = m["nombre"], m["ancho"], m["alto"]
         wi = W - 2 * e
         con_puertas = bool(m["puertas"])
-        pc = math.floor(prof - fondo - (e + JUNTA if con_puertas else 0))
+        junta = R("junta") if con_puertas else 0
+        pc = math.floor(prof - fondo - (e + junta if con_puertas else 0))
+        f_pc = (f"P − fondo − (E + junta) = {prof:g} − {fondo:g} − ({e:g} + {junta:g})" if con_puertas
+                else f"P − fondo = {prof:g} − {fondo:g}") + f" = {pc}"
+        c_pc = ("fondo", "espesor", "junta") if con_puertas else ("fondo",)
         moviles = len(m["cajones"]) + m["bandejas"]
         corredera = 0
         if moviles:
-            corredera = next((x for x in range(550, 200, -50) if x <= pc - 50), 0)
+            margen, largos = R("corredera_margen"), R("corredera_largos")
+            corredera = next((x for x in sorted(largos, reverse=True) if x <= pc - margen), 0)
             if not corredera:
-                raise Error(f"{n}: la profundidad no alcanza para una corredera de 250 mm.")
-        pieza(n, "Lateral", 2, H, pc)
-        pieza(n, "Techo y piso", 2, wi, pc)
-        pieza(n, "Fondo", 1, H, W, "fondo", (0, 0))
-        pieza(n, "División vertical", m["divisiones"], H - 2 * e, pc - 20)
-        pieza(n, "Estante", m["estantes"], wi - 1, pc - 20)
+                raise Error(f"{n}: la profundidad no alcanza para una corredera de {min(largos)} mm.")
+        pieza(n, "Lateral", 2, H, pc, formula=(f"H = {H:g}", f_pc), claves=c_pc)
+        pieza(n, "Techo y piso", 2, wi, pc, formula=(f"A − 2·E = {W:g} − 2·{e:g} = {wi:g}", f_pc),
+              claves=("espesor",) + c_pc)
+        pieza(n, "Fondo", 1, H, W, "fondo", (0, 0), formula=(f"H = {H:g}", f"A = {W:g}"), claves=("fondo_montaje",))
+        if m["divisiones"] or m["estantes"]:
+            de = R("descuento_estante")
+            pieza(n, "División vertical", m["divisiones"], H - 2 * e, pc - de,
+                  formula=(f"H − 2·E = {H:g} − 2·{e:g} = {H - 2 * e:g}", f"{pc} − {de:g} = {pc - de:g}"),
+                  claves=("espesor", "descuento_estante") + c_pc)
+            if m["estantes"]:
+                je = R("juego_estante")
+                pieza(n, "Estante", m["estantes"], wi - je, pc - de,
+                      formula=(f"A − 2·E − juego = {wi:g} − {je:g} = {wi - je:g}", f"{pc} − {de:g} = {pc - de:g}"),
+                      claves=("espesor", "juego_estante", "descuento_estante") + c_pc)
         for p in m["puertas"]:
-            pieza(n, "Puerta", 1, p["alto"] - luz, p["ancho"] - luz, "frente", (2, 2), "canto2", "plano")
-        quita = retiro if con_puertas and moviles else 0
+            L = R("luz")
+            puerta = pieza(n, "Puerta", 1, p["alto"] - L, p["ancho"] - L, "frente", (2, 2), "canto2", "plano",
+                           formula=(f"alto dibujado − luz = {p['alto']:g} − {L:g}",
+                                    f"ancho dibujado − luz = {p['ancho']:g} − {L:g}"), claves=("luz",))
+            if bisagra:
+                cuantas = por_alto(R("bisagras_por_alto"), p["alto"])
+                mec, motivo = perforaciones_bisagra(bisagra, puerta["largo"], cuantas)
+                if mec:
+                    puerta["mecanizados"] = mec
+                elif motivo:
+                    avisos.append(f"{n}: {motivo}.")
+        quita = R("retiro") if con_puertas and moviles else 0
         libre = wi - 2 * quita
+        if moviles:
+            hc, da = R("holgura_corredera"), R("cajon_descuento_alto")
         for alto in m["cajones"]:
-            pieza(n, "Frente de cajón", 1, libre - 2 * luz, alto - luz, "frente", (2, 2), "canto2", "plano")
-            pieza(n, "Lateral de cajón", 2, corredera, alto - 60)
-            pieza(n, "Contrafrente y trasera de cajón", 2, libre - HOLGURA - 2 * e, alto - 60)
-            pieza(n, "Fondo de cajón", 1, libre - HOLGURA, corredera, "fondo", (0, 0))
-        pieza(n, "Bandeja extraíble: base", m["bandejas"], libre - HOLGURA, corredera, cantos=(1, 0))
-        pieza(n, "Bandeja extraíble: frente", m["bandejas"], libre - HOLGURA, 80, "frente", (2, 2), "canto2")
+            L = R("luz")
+            pieza(n, "Frente de cajón", 1, libre - 2 * L, alto - L, "frente", (2, 2), "canto2", "plano",
+                  formula=(f"ancho libre − 2·luz = {libre:g} − 2·{L:g}", f"alto dibujado − luz = {alto:g} − {L:g}"),
+                  claves=("luz", "espesor") + (("retiro",) if quita else ()))
+            pieza(n, "Lateral de cajón", 2, corredera, alto - da,
+                  formula=(f"largo de corredera = {corredera}", f"alto − {da:g} = {alto - da:g}"),
+                  claves=("corredera_largos", "corredera_margen", "cajon_descuento_alto") + c_pc)
+            pieza(n, "Contrafrente y trasera de cajón", 2, libre - hc - 2 * e, alto - da,
+                  formula=(f"ancho libre − holgura − 2·E = {libre:g} − {hc:g} − 2·{e:g}", f"alto − {da:g}"),
+                  claves=("holgura_corredera", "espesor", "cajon_descuento_alto"))
+            pieza(n, "Fondo de cajón", 1, libre - hc, corredera, "fondo", (0, 0),
+                  formula=(f"ancho libre − holgura = {libre:g} − {hc:g}", f"largo de corredera = {corredera}"),
+                  claves=("holgura_corredera", "corredera_largos"))
+        if m["bandejas"]:
+            ba = R("bandeja_alto")
+            pieza(n, "Bandeja extraíble: base", m["bandejas"], libre - hc, corredera, cantos=(1, 0),
+                  formula=(f"ancho libre − holgura = {libre:g} − {hc:g}", f"largo de corredera = {corredera}"),
+                  claves=("holgura_corredera", "corredera_largos"))
+            pieza(n, "Bandeja extraíble: frente", m["bandejas"], libre - hc, ba, "frente", (2, 2), "canto2",
+                  formula=(f"ancho libre − holgura = {libre:g} − {hc:g}", f"alto de bandeja = {ba:g}"),
+                  claves=("holgura_corredera", "bandeja_alto"))
         if quita:
-            alto_zona = sum(m["cajones"]) + 100 * m["bandejas"]
-            pieza(n, "Suplemento para correderas", 2, alto_zona, corredera)
+            alto_zona = sum(m["cajones"]) + R("bandeja_zona") * m["bandejas"]
+            pieza(n, "Suplemento para correderas", 2, alto_zona, corredera,
+                  formula=(f"altos de cajones + {r['bandeja_zona']:g} por bandeja = {alto_zona:g}",
+                           f"largo de corredera = {corredera}"), claves=("retiro", "bandeja_zona"))
 
-        por_puerta = [bisagras(p["alto"]) for p in m["puertas"]]
-        herraje(n, "Bisagras cazoleta 35 mm" + (" de gran apertura sin invasión" if moviles else ""),
-                "bisagra_ancha" if con_puertas and moviles else "bisagra", sum(por_puerta),
+        tabla = R("bisagras_por_alto") if m["puertas"] else None
+        por_puerta = [por_alto(tabla, p["alto"]) for p in m["puertas"]]
+        if bisagra:
+            nombre_bisagra = f"Bisagras {bisagra['fabricante']} {bisagra['modelo']}".strip()
+        else:
+            nombre_bisagra = "Bisagras cazoleta 35 mm" + (" de gran apertura sin invasión" if moviles else "")
+        herraje(n, nombre_bisagra, "bisagra_ancha" if con_puertas and moviles else "bisagra", sum(por_puerta),
                 " + ".join(map(str, por_puerta)) + " según el alto de cada puerta")
         herraje(n, "Tiradores", "tirador", len(m["puertas"]) + len(m["cajones"]), "1 por puerta y por cajón")
-        herraje(n, f"Correderas telescópicas estándar {corredera} mm (juego)", "corredera", moviles, "1 juego por cajón o bandeja")
-        herraje(n, "Soportes de estante", "soporte", 4 * m["estantes"], "4 por estante")
+        if moviles:
+            nombre_corredera = (f"Correderas {corredera_modelo['fabricante']} {corredera_modelo['modelo']}".strip()
+                                if corredera_modelo else "Correderas telescópicas estándar")
+            herraje(n, f"{nombre_corredera} {corredera} mm (juego)", "corredera", moviles, "1 juego por cajón o bandeja")
+        if m["estantes"]:
+            herraje(n, "Soportes de estante", "soporte", R("soportes_por_estante") * m["estantes"],
+                    f"{r['soportes_por_estante']} por estante")
         herraje(n, "Barral con soportes", "barral", m["barrales"], "dibujado en el plano", "plano")
-        herraje(n, "Tornillos de armado", "tornillo", 12 + 8 * len(m["cajones"]) + 4 * m["bandejas"]
-                + 4 * m["divisiones"], "8 de caja + 4 de fijación, 8 por cajón, 4 por bandeja o división")
-        herraje(n, "Tornillos de fondo", "tornillo_fondo", math.ceil(2 * (W + H) / 150), "1 cada 150 mm")
+        tc, tk, tb = R("tornillos_caja"), r["tornillos_por_cajon"], r["tornillos_por_bandeja"]
+        if m["cajones"]:
+            usadas.add("tornillos_por_cajon")
+        if m["bandejas"] or m["divisiones"]:
+            usadas.add("tornillos_por_bandeja")
+        herraje(n, "Tornillos de armado", "tornillo", tc + tk * len(m["cajones"]) + tb * m["bandejas"]
+                + tb * m["divisiones"], f"{tc} de caja, {tk} por cajón, {tb} por bandeja o división")
+        paso = R("tornillos_fondo_paso")
+        herraje(n, "Tornillos de fondo", "tornillo_fondo", math.ceil(2 * (W + H) / paso), f"1 cada {paso:g} mm")
 
-        if m["estantes"] and wi > 900:
+        if m["estantes"] and wi > R("pandeo_estante"):
             avisos.append(f"{n}: estantes de {wi} mm en {e} mm se van a pandear con peso. Sumá una división, "
                           "un refuerzo o usá 25 mm.")
-        if any(p["alto"] > 2000 for p in m["puertas"]):
-            avisos.append(f"{n}: puertas de más de 2 m en melamina tienden a torcerse. Evaluá tensores o dividirlas.")
+        if m["puertas"] and any(p["alto"] > R("puerta_alta") for p in m["puertas"]):
+            avisos.append(f"{n}: puertas de más de {r['puerta_alta'] / 1000:g} m en melamina tienden a torcerse. "
+                          "Evaluá tensores o dividirlas.")
         if con_puertas and moviles:
             if not retiro:
                 avisos.append(f"{n}: cajones o bandejas sin suplementos: la bisagra tiene que ser de cero protrusión. "
@@ -102,16 +179,24 @@ def desarmar(lectura, e=18, prof=None, luz=3, retiro=0, fondo=3):
         avisos += [f"{n}: {a}" for a in m["avisos"]]
     if lectura["zocalo"]:
         total = lectura["ancho_total"]
-        pieza("Zócalo", "Zócalo: frente y fondo", 2, total, lectura["zocalo"], cantos=(1, 0), origen="plano")
-        pieza("Zócalo", "Zócalo: travesaños", 3, prof - 2 * e - 60, lectura["zocalo"], cantos=(0, 0))
-        herraje("Zócalo", "Tornillos de armado", "tornillo", 12, "4 por travesaño")
+        nt, zr = R("zocalo_travesanos"), R("zocalo_retiro")
+        pieza("Zócalo", "Zócalo: frente y fondo", 2, total, lectura["zocalo"], cantos=(1, 0), origen="plano",
+              formula=(f"ancho total = {total:g}", f"alto de zócalo = {lectura['zocalo']:g}"))
+        pieza("Zócalo", "Zócalo: travesaños", nt, prof - 2 * e - zr, lectura["zocalo"], cantos=(0, 0),
+              formula=(f"P − 2·E − {zr:g} = {prof:g} − 2·{e:g} − {zr:g}", f"alto de zócalo = {lectura['zocalo']:g}"),
+              claves=("zocalo_travesanos", "zocalo_retiro", "espesor"))
+        herraje("Zócalo", "Tornillos de armado", "tornillo", R("tornillos_zocalo"), f"{nt} travesaños")
     dibujado = {m["espesor"] for m in modulos}
     if dibujado - {e}:
         avisos.insert(0, f"El plano dibuja tableros de {', '.join(map(str, sorted(dibujado)))} mm y el despiece usa "
                          f"{e} mm. Confirmá con quién diseñó qué placa va.")
-    avisos.append(f"Supuse fondo de {fondo:g} mm aplicado por detrás y {JUNTA} mm entre puerta y cuerpo, "
-                  "para respetar la profundidad total.")
-    return {"piezas": piezas, "herrajes": herrajes, "avisos": avisos, "profundidad": prof}
+    if reglas is None:  # sin reglas del proyecto: se avisa lo supuesto, como siempre
+        avisos.append(f"Supuse fondo de {fondo:g} mm aplicado por detrás y {JUNTA} mm entre puerta y cuerpo, "
+                      "para respetar la profundidad total.")
+    if any(mm["puertas"] for mm in modulos):
+        usadas.add("luz")
+    return {"piezas": piezas, "herrajes": lista_herrajes, "avisos": avisos, "profundidad": prof,
+            "reglas_usadas": sorted(usadas)}
 
 
 def sugeridos():

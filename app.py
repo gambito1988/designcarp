@@ -15,6 +15,7 @@ import precios_ejemplo
 import planos
 import desarme
 import incremental
+import catalogo
 from db import RECURSOS, Error, actualizar, config, db, fila, filas, iniciar, insertar, numero, texto
 
 app = Flask(__name__, static_folder=str(RECURSOS / "web"), static_url_path="")
@@ -111,7 +112,28 @@ def datos_material(f):
             "espesor": numero(f.get("espesor") or "0", 1, cero=True),
             "veta": 1 if str(f.get("veta")) == "1" else 0,
             "largo": numero(f.get("largo") or "0", 0, cero=True),
-            "ancho": numero(f.get("ancho") or "0", 0, cero=True)}
+            "ancho": numero(f.get("ancho") or "0", 0, cero=True),
+            # catálogo (Fase 5, §10)
+            "categoria": categoria_material(f.get("categoria")),
+            "codigo": str(f.get("codigo") or "").strip()[:60],
+            "fabricante": str(f.get("fabricante") or "").strip()[:100],
+            "material": str(f.get("material") or "").strip()[:100],
+            "acabado": str(f.get("acabado") or "").strip()[:100],
+            "disponible": 0 if str(f.get("disponible", "1")) == "0" else 1,
+            "canto_espesor": numero(f.get("canto_espesor") or "0", 1, cero=True),
+            "canto_ancho": numero(f.get("canto_ancho") or "0", 0, cero=True),
+            "compatibilidad": str(f.get("compatibilidad") or "").strip()[:200]}
+
+
+CATALOGO_MATERIAL = ("categoria", "codigo", "fabricante", "material", "acabado", "disponible", "canto_espesor",
+                     "canto_ancho", "compatibilidad")
+
+
+def categoria_material(valor):
+    valor = str(valor or "").strip()
+    if valor not in ("", "placa", "canto", "herraje", "otro"):
+        raise Error("La categoría tiene que ser placa, canto, herraje u otro.")
+    return valor
 
 
 @app.post("/api/materiales")
@@ -122,7 +144,12 @@ def material():
 @app.post("/api/materiales/<int:mid>")
 def editar_material(mid):
     fila("SELECT id FROM materiales WHERE id=?", mid)
-    actualizar("materiales", mid, **datos_material(cuerpo()))
+    f = cuerpo()
+    datos = datos_material(f)
+    for k in CATALOGO_MATERIAL:  # lo que no llega en el pedido se conserva
+        if k not in f:
+            datos.pop(k)
+    actualizar("materiales", mid, **datos)
     return guardar({"id": mid})
 
 
@@ -138,6 +165,9 @@ def precio_material(mid):
 def borrar_material(mid):
     if filas("SELECT id FROM receta_lineas WHERE material_id=? OR canto_id=?", mid, mid):
         raise Error("Ese material se usa en una receta. Cambialo ahí antes de borrarlo.")
+    if catalogo.en_uso(mid) or filas("SELECT id FROM herrajes_modelos WHERE material_id=? AND activo=1", mid):
+        raise Error("Ese material lo eligen las reglas constructivas o un herraje del catálogo. Cambialo ahí antes "
+                    "de borrarlo.")
     db().execute("DELETE FROM materiales WHERE id=?", (mid,))
     return guardar({})
 
@@ -297,6 +327,7 @@ app.register_blueprint(muebles.rutas)
 app.register_blueprint(planos.rutas)
 app.register_blueprint(desarme.rutas)
 app.register_blueprint(incremental.rutas)
+app.register_blueprint(catalogo.rutas)
 app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024
 
 

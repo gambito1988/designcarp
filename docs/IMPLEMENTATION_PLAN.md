@@ -15,7 +15,7 @@
 | 2 Pipeline PDF | clasificar páginas (vectorial / escaneada / mixta); texto con coordenadas PDF; cotas en mm, cm y m con unidad original; escala; OCR intercambiable; medida según §16 | `muebleia/pdf`, `muebleia/ocr`, `normalizador.py` | fixture vectorial y escaneado dan hallazgos trazables | ✅ |
 | 3 Vistas | límites de cada vista (sin cambiar `geometria.py`); clasificar vistas; asociar vistas a un mueble con evidencias a favor y en contra; revisión humana | `muebleia/recognition`, `migraciones/m004_*` | varias vistas de un mueble quedan agrupadas, a revisar | ✅ |
 | 4 Incremental | estados de §8.1; adjuntar a un mueble existente; comparar páginas por contenido y no por número; una transacción por proceso; criterio de ambiente del puntaje (auditoría #20); reprocesar páginas leídas con un motor anterior (#22); asociar vistas entre documentos distintos (se resuelve comparando cada candidato con los muebles del proyecto) | `incremental.py`, `muebleia/recognition/identidad.py`, `migraciones/m005_*` | los casos de documentos de §21 pasan | ✅ |
-| 5 Reglas/catálogos | `ConstructionRuleSet` versionado; catálogos de herrajes y de cantos; valores fijos pasan a "sin confirmar" | `muebleia/rules`, `desarme.py`, `biblioteca.py` | cambiar espesor o herraje recalcula y registra la versión de reglas | pendiente |
+| 5 Reglas/catálogos | `ConstructionRuleSet` versionado; catálogos de herrajes y de cantos; valores fijos pasan a "sin confirmar" | `muebleia/rules`, `catalogo.py`, `desarme.py`, `migraciones/m006_*` | cambiar espesor o herraje recalcula y registra la versión de reglas | ✅ |
 | 6 Recetas | revisiones DRAFT→RELEASED; bloqueos; aprobaciones; snapshot inmutable; presupuesto vinculado a una revisión | `muebleia/recipes`, `muebleia/validation` | no se libera una receta con BLOCKER | pendiente |
 | 7 Editor 2D | capas de evidencia, árbol del proyecto, corrección con vista previa | `web/` | una corrección recalcula y conserva de dónde salió el dato | pendiente |
 | 8 3D | prueba de concepto antes de elegir una dependencia | `web/` | 2D, 3D y despiece coinciden | pendiente |
@@ -35,5 +35,5 @@
 ## Decisiones pendientes del usuario
 
 1. ~~OCR~~: **decidido** — Tesseract opcional, instalado aparte (implementado en la Fase 2).
-2. Valores fijos de `desarme.py`: ¿conservarlos como "sin confirmar" con bloqueo para fabricación (propuesto)?
+2. ~~Valores fijos de `desarme.py`~~: **aplicada la propuesta** en la Fase 5 — se conservan como "sin confirmar" con bloqueo para fabricación. Se revierte con solo confirmarlos.
 3. ¿Hay PDFs anonimizables (escaneados, con varias vistas, con cotas contradictorias) para usar como fixtures?

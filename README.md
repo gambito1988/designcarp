@@ -47,6 +47,12 @@ detrás de puertas usa bisagras de gran apertura. Por defecto no lleva suplement
 Flete e instalación se cargan como precio fijo, que se suma al final sin ganancia ni IVA agregados.
 En cocina, baños y planta no lo intenta: usá recetas. Revisar siempre las medidas antes de cortar.
 
+Los valores que no salen del plano (holguras, junta, descuentos, cantidad de bisagras, tornillos) son
+**reglas constructivas**. Se ven y se editan en cada proyecto, o para todo el taller en Materiales. Cada una
+muestra de dónde sale su valor. Las que nadie confirmó se usan para el borrador, pero **bloquean la
+fabricación**. El espesor sale de la placa elegida, y las holguras y las bisagras, de la ficha del herraje
+elegido. Cambiar una regla recalcula el despiece como versión nueva: la anterior queda guardada.
+
 ## Recetas
 
 Medidas en mm. Variables: A ancho, H alto, P profundidad, E espesor de caja, Z zócalo,
@@ -98,7 +104,9 @@ mueble hasta que decidas.
 
 Para leer planos escaneados o fotos hace falta **Tesseract**, que se instala aparte y es gratuito:
 `winget install UB-Mannheim.TesseractOCR`. Si no está instalado, la app funciona igual y avisa qué páginas
-no pudo leer. Tesseract corre en la PC: las imágenes no se envían a ningún servicio externo. Para desactivarlo,
+no pudo leer. Además del inglés que trae, conviene el castellano: copiar `spa.traineddata` (del repositorio
+`tesseract-ocr/tessdata_fast`) en `C:\Program Files\Tesseract-OCR\tessdata` (pide permiso de administrador).
+Tesseract corre en la PC: las imágenes no se envían a ningún servicio externo. Para desactivarlo,
 en la tabla de configuración se cambia `ocr_motor` a `ninguno`.
 
 ## Copias de seguridad y recuperación

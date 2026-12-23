@@ -101,8 +101,8 @@ Clasificación de cada hallazgo: **C** = confirmado (con una prueba ejecutada o 
 | 7 | Las medidas no tienen `original_unit`, `source_type` ni `review_status` | C | §16 | **Resuelto en Fase 2** (tabla `medidas`) |
 | 8 | Solo se reconocen cotas en metros con dos decimales; no se detecta la escala | C | §6.2 | **Resuelto en Fase 2** (mm/cm/m con unidad original; la escala se registra, no se usa para medir) |
 | 9 | No hay OCR ni clasificación de vistas; las posiciones están en % de la página | C | §6.2, §7 | OCR y coordenadas PDF: **resuelto en Fase 2**. Vistas: **resuelto en Fase 3** |
-| 10 | Valores constructivos fijos en `desarme.py` y `biblioteca.py` (holgura de 26 mm, junta de 2 mm, fondo de 3 mm, espesor de 18 mm, tabla de bisagras, estante a P−20, tornillos) | C | §10, §11 | Fase 5 |
-| 11 | No existen ambientes, componentes, piezas, catálogo de herrajes, `change_events` ni `approvals` | C | §5, §14 | Fases 1, 5 y 6 |
+| 10 | Valores constructivos fijos en `desarme.py` y `biblioteca.py` (holgura de 26 mm, junta de 2 mm, fondo de 3 mm, espesor de 18 mm, tabla de bisagras, estante a P−20, tornillos) | C | §10, §11 | `desarme.py`: **resuelto en Fase 5** (reglas versionadas, sin confirmar hasta que alguien las confirme). `biblioteca.py`: Fase 6 |
+| 11 | No existen ambientes, componentes, piezas, catálogo de herrajes, `change_events` ni `approvals` | C | §5, §14 | Ambientes y `change_events`: Fase 1. Catálogo de herrajes: **Fase 5**. Componentes, piezas y `approvals`: Fase 6 |
 | 12 | El único estado de receta es "borrador" | C | §9, §16 | Fase 6 |
 | 13 | Un presupuesto aprobado puede volver a borrador y editarse | C | §9 | Fase 6 |
 | 14 | Borrar un plano vinculado a un documento da error 500 (falla de clave foránea; los datos quedan protegidos) | C (probado) | robustez | **Resuelto en Fase 1** |

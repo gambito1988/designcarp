@@ -11,16 +11,16 @@ async function cargarProyectos() {
 
 async function cargarProyectoDatos() {
   try {
-    const [documentos, instancias, perfil, ambientes, eventos, ocr, hallazgos] = await Promise.all([
+    const [documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos] = await Promise.all([
       api(`incremental/proyectos/${proyectoAbierto}/documentos`),
       api(`incremental/proyectos/${proyectoAbierto}/instancias`),
-      api(`incremental/proyectos/${proyectoAbierto}/perfil`),
+      api(`incremental/proyectos/${proyectoAbierto}/reglas`),
       api(`incremental/proyectos/${proyectoAbierto}/ambientes`),
       api(`incremental/proyectos/${proyectoAbierto}/eventos`),
       api("incremental/ocr"),
       api(`incremental/proyectos/${proyectoAbierto}/hallazgos`),
     ]);
-    proyectoDatos = { documentos, instancias, perfil, ambientes, eventos, ocr, hallazgos };
+    proyectoDatos = { documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos };
     for (const id of Object.keys(lecturas)) delete lecturas[id];
     avisar(""); dibujar();
   } catch (x) { avisar(x.message); }
@@ -130,16 +130,9 @@ function vistaLectura(l) {
     <p class="suave">Toda medida queda pendiente de revisión: la confianza indica qué tan clara fue la lectura, no que la medida sea correcta.</p></div>`;
 }
 
-function vistaPerfil(perfil) {
-  return `<details><summary class="boton">Perfil constructivo de este proyecto</summary>
-    <form data-incrruta="perfil/${proyectoAbierto}">
-      ${campo("nombre", "Nombre del perfil", "Perfil del proyecto", "")}
-      ${campo("espesor", "Espesor de placa (mm)", perfil.espesor)}
-      ${campo("luz", "Luz entre frentes (mm)", perfil.luz)}
-      ${campo("retiro", "Retiro de cajones tras puertas con correderas (mm)", perfil.retiro)}
-      ${campo("fondo", "Espesor de fondo (mm)", perfil.fondo)}
-      <button class="principal">Guardar perfil</button></form>
-    <p class="suave">Se usa al confirmar un mueble y generar su despiece. Si no guardás uno, se usan los valores habituales de la carpintería.</p></details>`;
+function vistaReglas(reglas) {
+  return `<details><summary class="boton">Reglas constructivas de este proyecto (${reglas.sin_confirmar} sin confirmar)</summary>
+    ${formReglas(reglas, proyectoAbierto)}</details>`;
 }
 
 function vistaAmbientes(ambientes) {
@@ -172,6 +165,7 @@ const EVENTOS = {
   vista_corregida: "Vista corregida", vista_confirmada: "Vista confirmada",
   asociacion_confirmada: "Dos vistas son del mismo mueble", asociacion_rechazada: "Dos vistas no son del mismo mueble",
   hallazgo_resuelto: "Hallazgo revisado", instancia_modificada: "Medidas de un mueble cambiadas por una versión nueva",
+  reglas_guardadas: "Reglas constructivas guardadas (versión nueva)", despiece_recalculado: "Despiece recalculado por un cambio de reglas",
 };
 
 // Estados de §8.1 en palabras del taller. "decidir": necesita que alguien elija; si no, solo confirmar.
@@ -251,10 +245,23 @@ function vistaHistorial(eventos) {
 
 function vistaDespieceInstancia(i) {
   const v = i.versiones[0], d = JSON.parse(v.despiece_json);
-  return `<p class="suave">Versión ${v.version} · generado ${dia(v.creado.slice(0, 10))}${i.versiones.length > 1 ? ` · hay ${i.versiones.length} versiones anteriores, ninguna se borró` : ""}</p>` +
+  const formula = (x, lado) => x.formula?.[lado] ? `<br><span class="suave">${esc(x.formula[lado])}</span>` : "";
+  const mecanizados = (x) => x.mecanizados?.length ? `<br><span class="suave">${x.mecanizados.length} perforaciones de Ø${x.mecanizados[0].diametro} mm a ${x.mecanizados[0].x} mm del ${esc(x.mecanizados[0].desde)} (${esc(x.mecanizados[0].referencia)}): y = ${x.mecanizados.map((m) => m.y).join(", ")} mm</span>` : "";
+  return `<p class="suave">Versión ${v.version} · ${esc(v.motivo)} · ${dia(v.creado.slice(0, 10))}${i.versiones.length > 1 ? ` · ${i.versiones.length === 2 ? "hay 1 versión anterior, no se borró" : `hay ${i.versiones.length - 1} versiones anteriores, ninguna se borró`}` : ""}</p>` +
+    (d.cambios?.length ? `<p class="aviso"><strong>Cambios respecto de la versión anterior:</strong><br>${d.cambios.map((c) => `${esc(c.que)}: ${esc(c.antes ?? "no estaba")} → ${esc(c.despues ?? "ya no está")}`).join("<br>")}</p>` : "") +
     tabla(["Pieza", "Cant.", "Largo", "Ancho"], d.piezas.map((x) =>
-      `<tr><td>${esc(x.nombre)}</td><td>${x.cantidad}</td><td>${x.largo}</td><td>${x.ancho}</td></tr>`), "Sin piezas.") +
+      `<tr><td>${esc(x.modulo)} · ${esc(x.nombre)}${mecanizados(x)}</td><td>${x.cantidad}</td><td>${x.largo}${formula(x, "largo")}</td><td>${x.ancho}${formula(x, "ancho")}</td></tr>`), "Sin piezas.") +
+    tabla(["Herraje", "Cant.", "Por qué"], d.herrajes.map((x) =>
+      `<tr><td>${esc(x.modulo)} · ${esc(x.nombre)}</td><td>${x.cantidad}</td><td class="suave">${esc(x.motivo)}</td></tr>`), "") +
     (d.avisos.length ? `<p class="aviso">${d.avisos.map(esc).join("<br>")}</p>` : "");
+}
+
+function vistaValidacion(i) {
+  const bloqueos = i.validacion.filter((x) => x.nivel === "BLOCKER"), otros = i.validacion.filter((x) => x.nivel !== "BLOCKER");
+  if (!i.validacion.length) return i.versiones.length ? `<p class="suave">Todas las reglas que usa este despiece están confirmadas.</p>` : "";
+  return `<details><summary class="relleno"><span class="etiqueta ${bloqueos.length ? "conflicto" : "supuesto"}">${bloqueos.length} bloqueos para fabricación</span>${otros.length ? ` · ${otros.length} avisos` : ""} — es un borrador</summary>
+    <ul>${i.validacion.map((x) => `<li><strong>${x.nivel}</strong> ${esc(x.texto)}</li>`).join("")}</ul>
+    <p class="suave">Confirmá las reglas o elegí placa y herrajes en "Reglas constructivas" (del proyecto o del taller, en Materiales).</p></details>`;
 }
 
 function vistaInstancias(instancias, ambientes) {
@@ -274,6 +281,8 @@ function vistaInstancias(instancias, ambientes) {
       ${activa ? `<p class="linea">
         ${i.origen_geometria ? boton("confirmarinstancia", i.id, i.versiones.length ? "Generar despiece de nuevo" : "Confirmar y generar despiece") : ""}
         ${boton("descartarinstancia", i.id, "Descartar (no es un mueble real)")}</p>` : ""}
+      ${i.reglas_cambiadas.length ? `<p class="aviso">Las reglas cambiaron desde que se calculó este despiece (${i.reglas_cambiadas.map(esc).join(", ")}). ${boton("recalcularinstancia", i.id, "Recalcular (versión nueva)")}</p>` : ""}
+      ${vistaValidacion(i)}
       ${i.versiones.length ? `<details><summary class="relleno">Ver despiece generado</summary>${vistaDespieceInstancia(i)}</details>` : ""}
     </section>`;
   }).join("");
@@ -281,12 +290,12 @@ function vistaInstancias(instancias, ambientes) {
 
 function vistaProyecto() {
   const p = proyectos.find((x) => x.id === proyectoAbierto);
-  const { documentos, instancias, perfil, ambientes, eventos, ocr, hallazgos } = proyectoDatos;
+  const { documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos } = proyectoDatos;
   const lineaOcr = ocr.disponible ? `OCR: ${esc(ocr.version)} (${esc(ocr.idiomas.join(", "))}), en esta PC.`
     : `OCR no disponible: ${esc(ocr.motivo)}`;
   return `<p class="linea">${boton("volverproyectos", 1, "Volver a proyectos")}<span>${esc(p ? p.nombre : "")}</span></p>
     <p class="suave">${lineaOcr}</p>
-    ${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaPerfil(perfil)}${vistaBandeja(hallazgos)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
+    ${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaReglas(reglas)}${vistaBandeja(hallazgos)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
 }
 
 document.addEventListener("click", async (e) => {
@@ -339,6 +348,13 @@ document.addEventListener("click", async (e) => {
       return avisar("Decisión guardada en el historial.", "ok");
     } catch (x) { return avisar(x.message); }
   }
+  if (d.recalcularinstancia) {
+    try {
+      const r = await api(`incremental/instancias/${d.recalcularinstancia}/recalcular`, {});
+      await cargarProyectoDatos();
+      return avisar(r.resultado === "recalculado" ? `Despiece recalculado: versión ${r.version} (${r.cambios.length} cambios).` : "No cambió nada.", "ok");
+    } catch (x) { return avisar(x.message); }
+  }
   if (d.confirmarinstancia) {
     try { await api(`incremental/instancias/${d.confirmarinstancia}/confirmar`, {}); await cargarProyectoDatos(); return avisar("Despiece generado.", "ok"); }
     catch (x) { return avisar(x.message); }
@@ -375,11 +391,6 @@ document.addEventListener("submit", async (e) => {
       await api(`incremental/vistas/${id}/revision`, envio);
       await recargarLectura(documento);
       return avisar("Vista corregida. Lo leído en el plano se conserva.", "ok");
-    }
-    if (ruta.startsWith("perfil/")) {
-      await api(`incremental/proyectos/${ruta.split("/")[1]}/perfil`, envio);
-      await cargarProyectoDatos();
-      return avisar("Perfil guardado.", "ok");
     }
   } catch (x) { avisar(x.message); }
 });
