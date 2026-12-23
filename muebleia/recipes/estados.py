@@ -24,7 +24,8 @@ def problemas(receta, bloqueos_mueble, campos_revisados, materiales_actuales=Non
     materiales_actuales: {id: fila} del catálogo, para avisar precios y disponibilidad (no cambian la receta)."""
     salida = [{"nivel": c["nivel"], "texto": c["texto"], "origen": c.get("origen", "")} for c in receta["conflictos"]]
     salida += [{"nivel": "BLOCKER", "texto": b["texto"], "origen": "bandeja de revisión"} for b in bloqueos_mueble]
-    if not campos_revisados:
+    # las medidas exteriores se revisan de una vez (tilde) o campo por campo en el editor 2D (Fase 7)
+    if not campos_revisados and not all(d.get("revisado") for d in receta["dimensiones"]):
         salida.append({"nivel": "BLOCKER", "origen": "campos críticos",
                        "texto": "Falta que una persona revise las medidas exteriores contra el plano: "
                                 + "; ".join(f"{d['modulo']} {d['ancho']:g} × {d['alto']:g} × {d['profundidad']:g} mm"

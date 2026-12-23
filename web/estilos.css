@@ -105,3 +105,42 @@ input.medida-fila { width: 82px; text-align: right; }
 form.en-fila { padding: 0; border: 0; background: none; gap: 6px; flex-wrap: nowrap; align-items: center; }
 form.en-fila select, form.en-fila input { width: auto; }
 .grupo-reglas { flex-basis: 100%; }
+
+/* Editor 2D (Fase 7) */
+.editor2d { display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr) minmax(280px, 380px); gap: 16px; align-items: start; }
+.editor2d h3 { margin: 4px 0 8px; font-size: 1rem; }
+.arbol, .arbol ul { list-style: none; padding-left: 14px; margin: 2px 0; }
+.arbol { padding-left: 0; font-size: .9rem; }
+.enlace { min-height: auto; padding: 1px 4px; border: 0; background: none; color: #1d4f73; font-weight: 500; text-align: left; }
+.enlace.activo, .chico.activo { background: #1d4f73; color: #fff; }
+.herramientas { flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.lienzo-editor { position: relative; border: 1px solid #e3e7ea; background: #fff; }
+.lienzo-editor img { display: block; width: 100%; height: auto; }
+.lienzo-editor svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.editor2d table { min-width: 0; }
+.editor2d th, .editor2d td { padding: 8px 10px; }
+.capa-vista { fill: rgba(29, 79, 115, .06); stroke: #1d4f73; stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-dasharray: 6 4; }
+.capa-vista.resaltada { fill: rgba(29, 79, 115, .12); }
+.capa-cota { fill: rgba(240, 180, 40, .25); stroke: #c58a00; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: pointer; }
+.capa-cota.resaltada { fill: rgba(220, 60, 40, .35); stroke: #c0392b; stroke-width: 2.5; }
+.esquema { width: 100%; max-height: 520px; background: #fff; border: 1px solid #e3e7ea; }
+.esq { fill: #f4f1ea; stroke: #52606b; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: pointer; }
+.esq.modulo { fill: #fbfaf7; }
+.esq.puerta { fill: rgba(29, 79, 115, .08); }
+.esq.cajon { fill: rgba(29, 79, 115, .14); }
+.esq.aprox { stroke-dasharray: 5 4; }
+.esq.activo { fill: rgba(220, 60, 40, .3); stroke: #c0392b; stroke-width: 2.5; }
+.cota line { stroke: #52606b; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.cota text { fill: #17222b; }
+.cota.activa line { stroke: #c0392b; stroke-width: 2.5; }
+.cota.activa text { fill: #c0392b; font-weight: 700; }
+.ficha { padding: 8px 10px; background: #f6f8f9; border-radius: 6px; margin-bottom: 10px; }
+.ficha p { margin: 4px 0; }
+input.corto { width: 6em; min-height: 36px; padding: 4px 8px; }
+.valor-campo { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.editor2d aside table td { vertical-align: top; }
+.editor2d aside { min-width: 0; overflow-x: auto; }
+.herramientas label { flex-direction: row; display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+.herramientas input[type=checkbox] { width: 18px; height: 18px; min-height: 0; }
+tr.cambiado td { background: #fff6d6; }
+@media (max-width: 1100px) { .editor2d { grid-template-columns: 1fr; } }

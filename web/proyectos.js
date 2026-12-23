@@ -12,7 +12,7 @@ async function cargarProyectos() {
 
 async function cargarProyectoDatos() {
   try {
-    const [documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos] = await Promise.all([
+    const [documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos, arbol] = await Promise.all([
       api(`incremental/proyectos/${proyectoAbierto}/documentos`),
       api(`incremental/proyectos/${proyectoAbierto}/instancias`),
       api(`incremental/proyectos/${proyectoAbierto}/reglas`),
@@ -20,8 +20,9 @@ async function cargarProyectoDatos() {
       api(`incremental/proyectos/${proyectoAbierto}/eventos`),
       api("incremental/ocr"),
       api(`incremental/proyectos/${proyectoAbierto}/hallazgos`),
+      api(`incremental/proyectos/${proyectoAbierto}/arbol`),
     ]);
-    proyectoDatos = { documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos };
+    proyectoDatos = { documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos, arbol };
     for (const id of Object.keys(lecturas)) delete lecturas[id];
     await Promise.all(Object.keys(recetasAbiertas).map(async (id) => { recetasAbiertas[id] = await api(`incremental/recetas/${id}`); }));
     avisar(""); dibujar();
@@ -39,6 +40,7 @@ function vistaProyectos() {
     if (!cargandoProyectos) { cargandoProyectos = true; cargarProyectos().finally(() => { cargandoProyectos = false; }); }
     return "<p>Cargando…</p>";
   }
+  if (proyectoAbierto && editorAbierto) return vistaEditor();
   if (proyectoAbierto) return proyectoDatos ? vistaProyecto() : "<p>Cargando…</p>";
   return `<form data-incrruta="nuevo-proyecto">${campo("nombre", "Nombre del proyecto u obra")}<button class="principal">Crear proyecto</button></form>` +
     tabla(["Proyecto", "Planos", "Muebles", "Pendientes de revisar", ""], proyectos.map((p) => `<tr>
@@ -170,6 +172,8 @@ const EVENTOS = {
   reglas_guardadas: "Reglas constructivas guardadas (versión nueva)", despiece_recalculado: "Despiece recalculado por un cambio de reglas",
   receta_validada: "Receta validada", receta_en_revision: "Receta en revisión (le faltan datos)",
   receta_liberada: "Receta aprobada y liberada para fabricación", receta_presupuestada: "Revisión de receta agregada a un presupuesto",
+  correccion_aplicada: "Medida corregida en el editor (revisión nueva)", campos_confirmados: "Medidas revisadas contra el plano",
+  correccion_retirada: "Corrección retirada: vuelve a valer el plano",
 };
 
 // Estados de una revisión de receta (§9), en palabras del taller.
@@ -340,6 +344,7 @@ function vistaInstancias(instancias, ambientes) {
           ${boton("fusionar", c.id, "Es el mismo: fusionar")} ${boton("rechazarcoincidencia", c.id, "No es el mismo")}</li>`).join("")}</ul></div>` : ""}
       ${activa ? `<p class="linea">
         ${i.origen_geometria ? boton("confirmarinstancia", i.id, i.versiones.length ? "Generar despiece de nuevo" : "Confirmar y generar despiece") : ""}
+        ${i.origen_geometria ? boton("abrireditor", i.id, "Abrir en el editor 2D") : ""}
         ${boton("descartarinstancia", i.id, "Descartar (no es un mueble real)")}</p>` : ""}
       ${i.reglas_cambiadas.length ? `<p class="aviso">Las reglas cambiaron desde que se calculó este despiece (${i.reglas_cambiadas.map(esc).join(", ")}). ${boton("recalcularinstancia", i.id, "Recalcular (versión nueva)")}</p>` : ""}
       ${vistaValidacion(i)}
@@ -350,19 +355,19 @@ function vistaInstancias(instancias, ambientes) {
 
 function vistaProyecto() {
   const p = proyectos.find((x) => x.id === proyectoAbierto);
-  const { documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos } = proyectoDatos;
+  const { documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos, arbol } = proyectoDatos;
   const lineaOcr = ocr.disponible ? `OCR: ${esc(ocr.version)} (${esc(ocr.idiomas.join(", "))}), en esta PC.`
     : `OCR no disponible: ${esc(ocr.motivo)}`;
   return `<p class="linea">${boton("volverproyectos", 1, "Volver a proyectos")}<span>${esc(p ? p.nombre : "")}</span></p>
     <p class="suave">${lineaOcr}</p>
-    ${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaReglas(reglas)}${vistaBandeja(hallazgos)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
+    ${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaReglas(reglas)}${vistaBandeja(hallazgos)}${vistaArbolProyecto(arbol)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
 }
 
 document.addEventListener("click", async (e) => {
   const d = e.target.closest("button")?.dataset;
   if (!d) return;
   if (d.abrirproyecto) { proyectoAbierto = Number(d.abrirproyecto); proyectoDatos = null; avisar(""); dibujar(); return cargarProyectoDatos(); }
-  if (d.volverproyectos) { proyectoAbierto = proyectoDatos = null; avisar(""); return dibujar(); }
+  if (d.volverproyectos) { proyectoAbierto = proyectoDatos = editorAbierto = editorDatos = null; avisar(""); return dibujar(); }
   if (d.procesardoc) {
     avisar("Leyendo el plano…", "ok");
     try {

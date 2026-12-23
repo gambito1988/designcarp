@@ -39,10 +39,17 @@ def _codigo_modulo(nombre, usados):
     return usados[nombre]
 
 
-def armar(identificacion, origen, lectura, despiece, vigentes, materiales, validacion):
+def armar(identificacion, origen, lectura, despiece, vigentes, materiales, validacion, procedencia=None):
     """identificacion: {instancia_id, nombre, codigo, proyecto, ambiente, revision}; origen: {documentos: [...],
     metodo}; lectura: la de geometria.leer(); despiece: el de desarme.desarmar(); vigentes: las reglas vigentes
-    (con "selecciones" y "herrajes"); materiales: {id: fila de materiales}; validacion: la de las reglas."""
+    (con "selecciones" y "herrajes"); materiales: {id: fila de materiales}; validacion: la de las reglas;
+    procedencia: {campo: {...}} de muebleia.editor.modelo.aplicar (Fase 7), o None si no hay correcciones."""
+    procedencia = procedencia or {}
+    manuales = {c: p["correccion"]["id"] for c, p in procedencia.items() if p["fuente"] == "MANUAL"}
+
+    def correcciones_de(indice):
+        return sorted(i for c, i in manuales.items()
+                      if c.startswith(f"modulos.{indice}.") or c in ("profundidad", "zocalo"))
     sel = vigentes["selecciones"]
     conflictos = [dict(v, origen="reglas") for v in validacion if v["nivel"] == "BLOCKER"]
     advertencias = [dict(v, origen="reglas") for v in validacion if v["nivel"] != "BLOCKER"]
@@ -55,6 +62,7 @@ def armar(identificacion, origen, lectura, despiece, vigentes, materiales, valid
     faltan = set()
     mueble = identificacion.get("codigo") or f"I{identificacion['instancia_id']}"
     modulos, piezas, numero = {}, [], {}
+    indices = {m["nombre"]: i for i, m in enumerate(lectura["modulos"])}
     for p in despiece["piezas"]:
         mod = _codigo_modulo(p["modulo"], modulos)
         numero[mod] = numero.get(mod, 0) + 1
@@ -85,7 +93,8 @@ def armar(identificacion, origen, lectura, despiece, vigentes, materiales, valid
                                        / 1000, 3)},
             "mecanizados": p.get("mecanizados", []), "formula": p.get("formula", {}), "reglas": p.get("reglas", []),
             "evidencia": {"metodo": "VECTOR_DERIVED" if p["origen"] == "plano" else "CALCULATED",
-                          "documentos": [d["documento"] for d in origen["documentos"]]}})
+                          "documentos": [d["documento"] for d in origen["documentos"]],
+                          "correcciones": correcciones_de(indices.get(p["modulo"]))}})
     for s in sorted(faltan, key=list(NOMBRE_SELECCION).index):
         conflictos.append({"nivel": "BLOCKER", "clave": s, "origen": "materiales",
                            "texto": f"Falta elegir {NOMBRE_SELECCION[s]} en las reglas constructivas: "
@@ -132,9 +141,21 @@ def armar(identificacion, origen, lectura, despiece, vigentes, materiales, valid
             cantos.setdefault(k, {"material": x["cantos"]["material"], "metros": 0.0})
             cantos[k]["metros"] = round(cantos[k]["metros"] + x["cantos"]["metros"], 3)
 
-    dimensiones = [{"modulo": m["nombre"], "ancho": m["ancho"], "alto": m["alto"],
-                    "profundidad": despiece["profundidad"], "fuente": "VECTOR_DERIVED",
-                    "revisado": False} for m in lectura["modulos"]]
+    def medida(campo, valor):
+        p = procedencia.get(campo, {})
+        return {"valor": valor, "fuente": p.get("fuente", "VECTOR_DERIVED"), "revisado": p.get("revisado", False),
+                "valor_plano": p.get("valor_plano", valor),
+                "correccion": (p.get("correccion") or {}).get("id")}
+
+    dimensiones = []
+    for i, m in enumerate(lectura["modulos"]):
+        campos = {"ancho": medida(f"modulos.{i}.ancho", m["ancho"]), "alto": medida(f"modulos.{i}.alto", m["alto"]),
+                  "profundidad": medida("profundidad", despiece["profundidad"])}
+        dimensiones.append({"modulo": m["nombre"], "ancho": m["ancho"], "alto": m["alto"],
+                            "profundidad": despiece["profundidad"], "campos": campos,
+                            "fuente": "MANUAL" if any(c["fuente"] == "MANUAL" for c in campos.values())
+                            else "VECTOR_DERIVED",
+                            "revisado": all(c["revisado"] for c in campos.values())})
     receta = {
         "formato": FORMATO, "version_formato": VERSION_FORMATO,
         "identificacion": identificacion, "origen": origen, "dimensiones": dimensiones,
@@ -145,6 +166,9 @@ def armar(identificacion, origen, lectura, despiece, vigentes, materiales, valid
         "herrajes": herrajes, "armado": armado(piezas, herrajes, vigentes),
         "controles": controles(dimensiones, vigentes, piezas),
         "conflictos": conflictos, "advertencias": advertencias, "preguntas": preguntas,
+        "correcciones": [{"campo": c, **{k: p["correccion"][k] for k in ("id", "tipo", "valor_plano", "valor_nuevo",
+                                                                          "motivo", "usuario", "creado")}}
+                         for c, p in procedencia.items() if p.get("correccion")],
         "reglas": {"version_taller": vigentes.get("version_taller"),
                    "version_proyecto": vigentes.get("version_proyecto"),
                    "usadas": {k: {c: vigentes["reglas"][k][c] for c in ("valor", "unidad", "estado", "origen")}

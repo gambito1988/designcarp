@@ -1,6 +1,34 @@
 # CHANGELOG
 
-## [Sin publicar] — rama `muebleia/fase-6`
+## [Sin publicar] — rama `muebleia/fase-7`
+
+### Fase 7 — Editor 2D
+- **Editor 2D** (Proyectos › "Abrir en el editor 2D"):
+  - árbol del mueble (módulo › componente › pieza);
+  - plano original con capas de vistas, cotas y selección;
+  - esquema del modelo en frente, planta y lateral, con cotas;
+  - medidas con su procedencia.
+
+  Elegir una pieza resalta su lugar en el esquema y las cotas del plano de donde salieron sus medidas.
+- **Correcciones con vista previa:** se cambian medidas (exteriores, de puertas y de cajones) y cantidades
+  (estantes, barrales, divisiones, bandejas). La vista previa muestra las piezas afectadas y lo que quedaría
+  bloqueado, sin guardar nada. Aplicar pide motivo y crea una revisión nueva de la receta. Lo que decía el
+  plano queda guardado.
+- **Revisión campo por campo:** "Coincide con el plano" marca una medida como revisada. Revisar las medidas
+  exteriores cumple los campos críticos de la validación. "Volver al plano" retira una corrección.
+- **Bloqueos:** una corrección que el plano nuevo contradice es un conflicto; un módulo corregido que deja de
+  cerrar (puertas que no suman el ancho, cajones más altos que el módulo) bloquea.
+- **Árbol del proyecto:** ambiente › mueble › módulo › componente › pieza, con el estado de cada receta.
+- **Si el plano no indica la profundidad,** se carga en el editor y se genera el despiece.
+- **Migración 008:** tabla `correcciones` (solo se agregan filas).
+- **API nueva:**
+  - `GET /api/incremental/instancias/<id>/editor`;
+  - `POST .../correcciones/vista-previa`, `.../correcciones`, `.../correcciones/retirar` y `.../confirmar-campos`;
+  - `GET /api/incremental/proyectos/<id>/arbol`.
+- **Capturas** en `docs/capturas/fase7-editor.png` y `docs/capturas/fase7-corregido.png`.
+- **Pruebas:** 16 nuevas.
+
+## Fase 6 — rama `muebleia/fase-6`
 
 ### Fase 6 — Recetas, validación y aprobación
 - **`muebleia/recipes/receta.py`:** receta completa de cada revisión (§11):

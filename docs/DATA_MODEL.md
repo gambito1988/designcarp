@@ -22,6 +22,7 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | 5 | `m005_hallazgos` | Agrega `paginas.version_motor`, `observaciones.vigente` y `vistas.vigente` (lo leído con un motor anterior queda guardado, no vigente), `vistas_instancias.hallazgo_id`, y crea `hallazgos` (con lo encontrado inmutable) y `hallazgos_vistas`. |
 | 6 | `m006_reglas_catalogos` | Agrega a `materiales` los datos de catálogo, crea `herrajes_modelos` y `reglas_constructivas` (versiones inmutables), pasa los perfiles constructivos a reglas, agrega `recetas_versiones.reglas_id` y `recetas.familia`. |
 | 7 | `m007_revisiones_receta` | Agrega a `recetas_versiones` la receta completa (`receta_json`, `hash_receta`), el motivo y la fecha del último cambio de estado; pasa los estados viejos a `borrador`; triggers de estado válido, de lo calculado inmutable, sin borrado y de liberada → solo reemplazada. Crea `aprobaciones` (solo se agregan filas). Agrega `muebles.receta_version_id` y `presupuestos.duplicado_de`. |
+| 8 | `m008_correcciones` | Crea `correcciones` (decisiones de una persona sobre un campo del modelo de un mueble: corrección, confirmación o retiro), sin modificaciones ni borrado; `receta_version_id` se completa una sola vez. |
 
 ## Tablas
 
@@ -57,6 +58,7 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | `muebles_instancias` | FurnitureInstance | `fingerprint` (medidas redondeadas a 50 mm), estado, → `ambientes` |
 | `posibles_coincidencias` | (asociación pendiente) | puntaje con sus razones; las resuelve una persona |
 | `procesamientos` | processing_runs | versión del motor, resumen y errores. Un procesamiento que falla deshace todo lo que hizo y queda como `fallido`. |
+| `correcciones` | Corrección (§9: "una corrección genera un nuevo registro") | `campo` (ruta en la lectura: `profundidad`, `modulos.0.ancho`, `modulos.0.puertas.1.alto`, `modulos.0.cajones.0`…), `tipo` (`correccion`, `confirmacion`, `retiro`), `valor_plano`, `valor_anterior`, `valor_nuevo`, `unidad`, `motivo`, `usuario`, `creado`, `receta_version_id`. La vigente de cada campo es la última fila. |
 | `aprobaciones` | Approval | Quién aprobó (`usuario`), cuándo (`aprobado`), qué revisión (`receta_version_id`) con el `hash_receta` exacto, y `notas`. Sin UPDATE ni DELETE. |
 | `recetas_versiones` | RecipeRevision | `UNIQUE(instancia_id, version)`. Estados (Fase 6): `borrador`, `en_revision`, `validada`, `liberada`, `reemplazada` (= DRAFT, NEEDS_REVIEW, VALIDATED, RELEASED_FOR_PRODUCTION, SUPERSEDED). `receta_json` es el snapshot de la receta completa (ver ARCHITECTURE D11) y `hash_receta` su SHA-256; solo cambian `estado`, `estado_motivo` y `estado_cambiado`. Desde la Fase 5: `reglas_id` (versión de reglas usada); `parametros_json` guarda las reglas usadas con valor, estado y origen, los ajustes del mueble y lo elegido; `despiece_json` guarda la lectura, la validación (BLOCKER/WARNING), las reglas usadas y los cambios respecto de la versión anterior. |
 | `perfiles_constructivos` | (reemplazada) | Se conserva. La migración 006 copió cada fila como versión de `reglas_constructivas`; ya no se escribe. |
@@ -99,6 +101,9 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | `receta_validada`, `receta_en_revision` | al validar una revisión: estado antes y después, bloqueos, si se revisaron las medidas, hash |
 | `receta_liberada` | al aprobar y liberar: aprobación, hash y notas |
 | `receta_presupuestada` | al agregar una revisión a un presupuesto: presupuesto, mueble, revisión y estado |
+| `correccion_aplicada` | al corregir medidas en el editor: valores antes; valores nuevos, del plano, motivo, revisión y correcciones |
+| `campos_confirmados` | al revisar campo por campo que el valor del plano es correcto |
+| `correccion_retirada` | al retirar una corrección: el campo vuelve a valer lo del plano |
 | `instancia_modificada` | al aceptar que un mueble cambió de medidas en una versión nueva: medidas antes y después |
 
 Un cambio que no cambia nada (asignar el mismo ambiente, poner el mismo estado) no registra evento.

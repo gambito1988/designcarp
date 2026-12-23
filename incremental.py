@@ -23,8 +23,10 @@ from db import Error, actualizar, config, db, fila, filas, insertar, numero, tex
 from detector import analizar
 from muebleia import eventos, ocr
 from muebleia.pdf import pagina as lectura_pdf
+from muebleia.pdf.transformacion import Transformacion
 from muebleia.recognition import asociar, identidad
 from muebleia.recognition import vistas as reconocer_vistas
+from muebleia.editor import modelo as editor
 from muebleia.recipes import estados as estados_receta
 from muebleia.recipes import receta as recetas_fab
 from muebleia.rules import catalogo as fichas
@@ -398,6 +400,34 @@ def _calcular(proyecto_id, lectura, ajustes=None):
     return vig, resultado, validacion
 
 
+def _correcciones(instancia_id):
+    return filas("SELECT * FROM correcciones WHERE instancia_id=? ORDER BY id", instancia_id)
+
+
+def _calcular_modelo(instancia, lectura_plano, ajustes=None, extra=()):
+    """Como _calcular, pero sobre la lectura del plano con las correcciones de la persona encima (Fase 7).
+    extra: correcciones todavía no guardadas (vista previa). Devuelve (vig, resultado, validacion, lectura,
+    procedencia): la validación suma los conflictos entre plano y correcciones y lo que dejó de cerrar."""
+    correcciones = _correcciones(instancia["id"]) + list(extra)
+    lectura, procedencia, conflictos = editor.aplicar(lectura_plano, correcciones)
+    tocados = [c for c, p in procedencia.items() if p["fuente"] == "MANUAL"]
+    vig, resultado, validacion = _calcular(instancia["proyecto_id"], lectura, ajustes)
+    return vig, resultado, validacion + conflictos + editor.coherencia(lectura, tocados), lectura, procedencia
+
+
+def _lectura_plano(instancia_id, despiece=None):
+    """Lo que dice el plano (sin correcciones): de la última revisión o, si no hay, leyéndolo de nuevo."""
+    if despiece:
+        lectura = despiece.get("lectura_plano") or despiece.get("lectura")
+        if lectura is not None:
+            return lectura
+    origen = _origen_geometria(instancia_id)
+    if not origen:
+        raise Error("Esta instancia no viene de un cuerpo reconocido por geometría (dibujo vectorial): no hay "
+                    "medidas leídas para editar.")
+    return _leer_geometria(*origen)
+
+
 def _ajustes(opciones):
     """Valores puntuales para un mueble (espesor, luz, retiro, fondo), validados como cualquier regla."""
     salida = {}
@@ -432,16 +462,17 @@ def _origen_receta(instancia_id):
             "documentos": documentos}
 
 
-def _receta(instancia, version, vig, resultado, validacion, lectura):
+def _receta(instancia, version, vig, resultado, validacion, lectura, procedencia=None):
     materiales = {m["id"]: m for m in filas("SELECT * FROM materiales")}
     return recetas_fab.armar(_identificacion(instancia, version), _origen_receta(instancia["id"]), lectura,
-                             resultado, vig, materiales, validacion)
+                             resultado, vig, materiales, validacion, procedencia)
 
 
-def _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, motivo, cambios=None, receta=None):
+def _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, motivo, cambios=None, receta=None,
+                     lectura_plano=None, procedencia=None):
     siguiente = fila("SELECT COALESCE(MAX(version), 0) AS v FROM recetas_versiones WHERE instancia_id=?",
                      instancia["id"])["v"] + 1
-    receta = receta or _receta(instancia, siguiente, vig, resultado, validacion, lectura)
+    receta = receta or _receta(instancia, siguiente, vig, resultado, validacion, lectura, procedencia)
     usadas = resultado["reglas_usadas"]
     parametros = {**{k: vig["reglas"][k]["valor"] for k in PERFIL}, "ajustes": ajustes,
                   "reglas": {"taller": vig["reglas_taller_id"], "proyecto": vig["reglas_proyecto_id"],
@@ -455,7 +486,9 @@ def _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, mo
                    despiece_json=json.dumps({"piezas": resultado["piezas"], "herrajes": resultado["herrajes"],
                                              "avisos": resultado["avisos"], "profundidad": resultado["profundidad"],
                                              "reglas_usadas": usadas, "validacion": validacion,
-                                             "cambios": cambios or [], "lectura": lectura}, ensure_ascii=False),
+                                             "cambios": cambios or [], "lectura": lectura,
+                                             "lectura_plano": lectura_plano if lectura_plano is not None else lectura,
+                                             "procedencia": procedencia or {}}, ensure_ascii=False),
                    receta_json=json.dumps(receta, ensure_ascii=False), hash_receta=recetas_fab.hash_de(receta),
                    estado="borrador", motivo=motivo, creado=datetime.now().isoformat())
     return vid, siguiente
@@ -518,10 +551,11 @@ def confirmar_instancia(instancia_id, opciones=None):
                      "no hay medidas leídas para generar un despiece automático. Usá una receta manualmente.")
     instancia = fila("SELECT * FROM muebles_instancias WHERE id=?", instancia_id)
     ajustes = _ajustes(opciones)
-    lectura = _leer_geometria(*origen)
-    vig, resultado, validacion = _calcular(instancia["proyecto_id"], lectura, ajustes)
+    plano = _leer_geometria(*origen)
+    vig, resultado, validacion, lectura, procedencia = _calcular_modelo(instancia, plano, ajustes)
     vid, siguiente = _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes,
-                                      "generado desde el plano (geometría)")
+                                      "generado desde el plano (geometría)", lectura_plano=plano,
+                                      procedencia=procedencia)
     actualizar("muebles_instancias", instancia_id, estado="confirmada", actualizado=datetime.now().isoformat())
     eventos.registrar(instancia["proyecto_id"], "instancia", instancia_id, "despiece_generado",
                       {"estado": instancia["estado"]},
@@ -554,23 +588,22 @@ def recalcular_instancia(instancia_id, motivo):
     if bloqueos:
         return {**base, "resultado": "omitido", "motivo": "; ".join(b["texto"] for b in bloqueos)}
     despiece, parametros = json.loads(ultima["despiece_json"]), json.loads(ultima["parametros_json"])
-    lectura = despiece.get("lectura")
-    if lectura is None:  # despiece anterior a la Fase 5: se vuelve a leer el plano
-        origen = _origen_geometria(instancia_id)
-        if not origen:
-            return {**base, "resultado": "omitido", "motivo": "no se encuentra el plano de donde salió"}
-        lectura = _leer_geometria(*origen)
+    try:  # un despiece anterior a la Fase 5 no guardó la lectura: se vuelve a leer el plano
+        plano = _lectura_plano(instancia_id, despiece)
+    except Error:
+        return {**base, "resultado": "omitido", "motivo": "no se encuentra el plano de donde salió"}
     ajustes = parametros.get("ajustes") or {}
     try:
-        vig, resultado, validacion = _calcular(instancia["proyecto_id"], lectura, ajustes)
+        vig, resultado, validacion, lectura, procedencia = _calcular_modelo(instancia, plano, ajustes)
     except Error as e:
         return {**base, "resultado": "omitido", "motivo": str(e)}
     cambios = _diferencias(despiece, resultado)
-    receta = _receta(instancia, ultima["version"], vig, resultado, validacion, lectura)
+    receta = _receta(instancia, ultima["version"], vig, resultado, validacion, lectura, procedencia)
     # una revisión anterior a la Fase 6 no tiene receta: recalcular le da una revisión nueva con receta
     if ultima["hash_receta"] and recetas_fab.hash_de(receta) == ultima["hash_receta"]:
         return {**base, "resultado": "sin_cambios"}
-    vid, siguiente = _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, motivo, cambios)
+    vid, siguiente = _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, motivo, cambios,
+                                      lectura_plano=plano, procedencia=procedencia)
     eventos.registrar(instancia["proyecto_id"], "instancia", instancia_id, "despiece_recalculado",
                       {"version": ultima["version"]},
                       {"version": siguiente, "motivo": motivo, "cambios": len(cambios),
@@ -585,6 +618,258 @@ def recalcular_proyecto(proyecto_id, motivo):
                    proyecto_id):
         salida.append(recalcular_instancia(i["id"], motivo))
     return salida
+
+
+# --- editor 2D: correcciones con procedencia y vista previa (Fase 7, §7, §9, §12) ---
+
+PREVIA = 10 ** 12  # ids de las correcciones de una vista previa: van después de todas las guardadas
+
+
+def _estado_editor(instancia_id):
+    instancia = fila("SELECT * FROM muebles_instancias WHERE id=?", instancia_id)
+    if instancia["estado"] in ("fusionada", "descartada"):
+        raise Error("Este mueble está " + instancia["estado"] + ": no se edita.")
+    ultima = filas("SELECT * FROM recetas_versiones WHERE instancia_id=? ORDER BY version DESC LIMIT 1", instancia_id)
+    ultima = ultima[0] if ultima else None
+    despiece = json.loads(ultima["despiece_json"]) if ultima else None
+    ajustes = (json.loads(ultima["parametros_json"]).get("ajustes") or {}) if ultima else {}
+    return instancia, ultima, despiece, _lectura_plano(instancia_id, despiece), ajustes
+
+
+def _fila_correccion(instancia_id, campo, tipo, valor_plano, valor_anterior, valor_nuevo, unidad, motivo, k=0):
+    return {"id": PREVIA + k, "instancia_id": instancia_id, "campo": campo, "tipo": tipo, "valor_plano": valor_plano,
+            "valor_anterior": valor_anterior, "valor_nuevo": valor_nuevo, "unidad": unidad, "motivo": motivo,
+            "usuario": eventos.USUARIO, "creado": datetime.now().isoformat(timespec="seconds"),
+            "receta_version_id": None}
+
+
+def _correcciones_pedidas(instancia_id, plano, cambios, motivo):
+    """Las filas de corrección para {campo: valor}, validadas; sin las que no cambian nada."""
+    if not isinstance(cambios, dict) or not cambios:
+        raise Error("Indicá qué valor corregir.")
+    actual, procedencia, _ = editor.aplicar(plano, _correcciones(instancia_id))
+    salida = []
+    for campo, valor in cambios.items():
+        try:
+            _, unidad, _ = editor.descripcion(plano, str(campo))
+            nuevo = editor.validar(plano, str(campo), valor)
+        except (KeyError, IndexError):
+            raise Error(f"El mueble no tiene «{campo}».")
+        except ValueError as e:
+            raise Error(str(e))
+        antes = editor.leer(actual, campo)
+        if antes is not None and abs(float(nuevo) - float(antes)) < editor.TOLERANCIA:
+            continue
+        salida.append(_fila_correccion(instancia_id, campo, "correccion", editor.leer(plano, campo), antes, nuevo,
+                                       unidad, motivo, len(salida)))
+    if not salida:
+        raise Error("No cambió ningún valor.")
+    return salida
+
+
+def _receta_previa(instancia, ultima, vig, resultado, validacion, lectura, procedencia):
+    version = (ultima["version"] + 1) if ultima else 1
+    return _receta(instancia, version, vig, resultado, validacion, lectura, procedencia)
+
+
+def vista_previa(instancia_id, cambios):
+    """Lo que pasaría con el despiece si se corrigen esos valores. No guarda nada."""
+    instancia, ultima, despiece, plano, ajustes = _estado_editor(instancia_id)
+    pedidas = _correcciones_pedidas(instancia_id, plano, cambios, "")
+    vig, resultado, validacion, lectura, procedencia = _calcular_modelo(instancia, plano, ajustes, pedidas)
+    receta = _receta_previa(instancia, ultima, vig, resultado, validacion, lectura, procedencia)
+    return {"campos": [{"campo": c["campo"], "texto": editor.descripcion(plano, c["campo"])[0],
+                        "plano": c["valor_plano"], "antes": c["valor_anterior"], "despues": c["valor_nuevo"]}
+                       for c in pedidas],
+            "cambios": _diferencias(despiece, resultado) if despiece else [],
+            "bloqueos": [v for v in validacion if v["nivel"] == "BLOCKER"],
+            "nuevos_bloqueos": [v for v in validacion if v["nivel"] == "BLOCKER" and v["clave"] in
+                                ("correccion", "coherencia")],
+            "esquema": editor.esquema(lectura, receta["piezas"]), "avisos": resultado["avisos"]}
+
+
+def _revision_del_editor(instancia_id, nuevas, motivo, tipo_evento, antes, despues):
+    """Guarda las decisiones y calcula la revisión nueva con ellas, todo en una transacción."""
+    instancia, ultima, despiece, plano, ajustes = _estado_editor(instancia_id)
+    bloqueos = bloqueos_de(instancia_id)
+    if bloqueos:
+        raise Error("Primero resolvé la bandeja de revisión: " + "; ".join(b["texto"] for b in bloqueos) + ".")
+    try:
+        ids = [insertar("correcciones", **{k: v for k, v in c.items() if k != "id"}) for c in nuevas]
+        vig, resultado, validacion, lectura, procedencia = _calcular_modelo(instancia, plano, ajustes)
+        cambios = _diferencias(despiece, resultado) if despiece else []
+        vid, siguiente = _guardar_version(instancia, vig, resultado, validacion, lectura, ajustes, motivo, cambios,
+                                          lectura_plano=plano, procedencia=procedencia)
+        db().execute(f"UPDATE correcciones SET receta_version_id=? WHERE id IN ({','.join('?' * len(ids))})",
+                     (vid, *ids))
+        if instancia["estado"] != "confirmada":
+            actualizar("muebles_instancias", instancia_id, estado="confirmada", actualizado=datetime.now().isoformat())
+        eventos.registrar(instancia["proyecto_id"], "instancia", instancia_id, tipo_evento, antes,
+                          {**despues, "version": siguiente, "correcciones": ids})
+    except Exception:
+        db().rollback()
+        raise
+    db().commit()
+    return {"id": vid, "version": siguiente, "cambios": cambios,
+            "bloqueos": [v for v in validacion if v["nivel"] == "BLOCKER"]}
+
+
+def aplicar_correcciones(instancia_id, cambios, motivo):
+    motivo = texto(motivo, "motivo de la corrección")[:300]
+    _, _, _, plano, _ = _estado_editor(instancia_id)
+    nuevas = _correcciones_pedidas(instancia_id, plano, cambios, motivo)
+    textos = ", ".join(f"{editor.descripcion(plano, c['campo'])[0]} {c['valor_anterior']:g} → {c['valor_nuevo']:g}"
+                       if c["valor_anterior"] is not None else
+                       f"{editor.descripcion(plano, c['campo'])[0]} → {c['valor_nuevo']:g}" for c in nuevas)
+    return _revision_del_editor(instancia_id, nuevas, f"corrección manual: {textos} ({motivo})", "correccion_aplicada",
+                                {c["campo"]: c["valor_anterior"] for c in nuevas},
+                                {"valores": {c["campo"]: c["valor_nuevo"] for c in nuevas},
+                                 "plano": {c["campo"]: c["valor_plano"] for c in nuevas}, "motivo": motivo})
+
+
+def confirmar_campos(instancia_id, campos):
+    """Revisión campo por campo: la persona confirma que lo leído del plano es correcto."""
+    _, _, _, plano, _ = _estado_editor(instancia_id)
+    _, procedencia, _ = editor.aplicar(plano, _correcciones(instancia_id))
+    nuevas = []
+    for campo in campos or []:
+        if campo not in procedencia:
+            raise Error(f"El mueble no tiene «{campo}».")
+        p = procedencia[campo]
+        if p["revisado"]:
+            continue
+        nuevas.append(_fila_correccion(instancia_id, campo, "confirmacion", p["valor_plano"], p["valor"], p["valor"],
+                                       editor.descripcion(plano, campo)[1], "coincide con el plano", len(nuevas)))
+    if not nuevas:
+        raise Error("Esos valores ya estaban revisados.")
+    textos = ", ".join(editor.descripcion(plano, c["campo"])[0] for c in nuevas)
+    return _revision_del_editor(instancia_id, nuevas, f"revisado contra el plano: {textos}", "campos_confirmados",
+                                {}, {"campos": {c["campo"]: c["valor_nuevo"] for c in nuevas}})
+
+
+def retirar_correccion(instancia_id, campo, motivo):
+    motivo = texto(motivo, "motivo")[:300]
+    _, _, _, plano, _ = _estado_editor(instancia_id)
+    vigente = editor.vigentes(_correcciones(instancia_id)).get(campo)
+    if not vigente or vigente["tipo"] == "retiro":
+        raise Error("Ese valor no tiene una corrección para retirar.")
+    try:
+        del_plano = editor.leer(plano, campo)
+        unidad = editor.descripcion(plano, campo)[1]
+    except (KeyError, IndexError, ValueError):
+        del_plano, unidad = None, vigente["unidad"]
+    actual = vigente["valor_nuevo"] if vigente["tipo"] == "correccion" else vigente["valor_plano"]
+    nueva = _fila_correccion(instancia_id, campo, "retiro", del_plano, actual, del_plano, unidad, motivo)
+    return _revision_del_editor(instancia_id, [nueva], f"corrección retirada: {campo} vuelve al plano ({motivo})",
+                                "correccion_retirada", {campo: actual}, {"campo": campo, "valor": del_plano,
+                                                                          "motivo": motivo})
+
+
+def _caja(bounding_box, bbox_pdf, transformacion):
+    """Caja en % de la página visible ([x, y, ancho, alto]), como la usa la interfaz."""
+    if bounding_box:
+        caja = json.loads(bounding_box) if isinstance(bounding_box, str) else bounding_box
+        if isinstance(caja, list) and len(caja) == 4:
+            return caja
+    if bbox_pdf and transformacion:
+        return Transformacion.de_dict(transformacion).caja_pt_a_porcentaje(
+            json.loads(bbox_pdf) if isinstance(bbox_pdf, str) else bbox_pdf)
+    return None
+
+
+def evidencias_de(instancia_id, campos_plano):
+    """Páginas donde está el mueble, con sus vistas y cotas (capas del lienzo). Cada cota dice qué campos del
+    modelo tienen ese mismo valor en el plano (así, elegir una pieza resalta de dónde salió su medida)."""
+    paginas = {}
+    for v in filas("""SELECT v.*, p.numero, p.transformacion_json, p.ancho_pt, p.alto_pt, d.plano_id_legacy,
+                             d.nombre_original, d.version_documento, vi.relacion
+                      FROM vistas_instancias vi JOIN vistas v ON v.id=vi.vista_id JOIN paginas p ON p.id=v.pagina_id
+                      JOIN documentos d ON d.id=p.documento_id
+                      WHERE vi.instancia_id=? AND vi.estado_revision<>'rechazada' AND v.vigente=1
+                      ORDER BY d.id, p.numero, v.id""", instancia_id):
+        t = json.loads(v["transformacion_json"] or "{}") or None
+        pg = paginas.setdefault(v["pagina_id"], {
+            "pagina_id": v["pagina_id"], "documento": v["nombre_original"], "version": v["version_documento"],
+            "pagina": v["numero"], "imagen": f"/api/planos/{v['plano_id_legacy']}/imagen/{v['numero']}",
+            "tamano_pt": [v["ancho_pt"], v["alto_pt"]], "transformacion": t, "vistas": [], "cotas": []})
+        pg["vistas"].append({"id": v["id"], "tipo": v["tipo"], "rotulo": v["rotulo"], "codigo": v["codigo"],
+                             "relacion": v["relacion"], "caja": _caja(v["bounding_box"], v["bbox_pdf"], t)})
+    origen = _origen_geometria(instancia_id)
+    if origen and not paginas:
+        p = filas("""SELECT p.*, d.nombre_original, d.version_documento FROM paginas p
+                     JOIN documentos d ON d.id=p.documento_id WHERE d.plano_id_legacy=? AND p.numero=?""", *origen)
+        if p:
+            p = p[0]
+            paginas[p["id"]] = {"pagina_id": p["id"], "documento": p["nombre_original"],
+                                "version": p["version_documento"], "pagina": p["numero"],
+                                "imagen": f"/api/planos/{origen[0]}/imagen/{origen[1]}",
+                                "tamano_pt": [p["ancho_pt"], p["alto_pt"]],
+                                "transformacion": json.loads(p["transformacion_json"] or "{}") or None,
+                                "vistas": [], "cotas": []}
+    for pg in paginas.values():
+        vistas = [v["id"] for v in pg["vistas"]]
+        cotas = filas(f"""SELECT m.id, m.valor_mm, m.valor_original, m.unidad_original, m.tipo_fuente, m.confianza,
+                                 o.vista_id, o.bounding_box, o.valor_json, e.bbox_pdf
+                          FROM medidas m JOIN observaciones o ON o.id=m.observacion_id
+                          LEFT JOIN evidencias e ON e.id=m.evidencia_id
+                          WHERE o.pagina_id=? AND o.vigente=1 AND o.tipo='dimension'
+                          {"AND (o.vista_id IS NULL OR o.vista_id IN (" + ",".join("?" * len(vistas)) + "))"
+                           if vistas else ""} ORDER BY m.id""", pg["pagina_id"], *vistas)
+        for c in cotas:
+            valor = json.loads(c["valor_json"] or "{}")
+            pg["cotas"].append({
+                "id": c["id"], "valor_mm": c["valor_mm"], "texto": valor.get("texto_original", c["valor_original"]),
+                "tipo_fuente": c["tipo_fuente"], "confianza": c["confianza"], "vista_id": c["vista_id"],
+                "caja": _caja(c["bounding_box"], c["bbox_pdf"], pg["transformacion"]),
+                "campos": [k for k, v in campos_plano.items() if v is not None and c["valor_mm"] is not None
+                           and abs(float(v) - float(c["valor_mm"])) < 1]})
+    return list(paginas.values())
+
+
+def modelo_editor(instancia_id):
+    instancia, ultima, despiece, plano, _ = _estado_editor(instancia_id)
+    lectura, procedencia, conflictos = editor.aplicar(plano, _correcciones(instancia_id))
+    receta = json.loads(ultima["receta_json"]) if ultima else {}
+    piezas = receta.get("piezas", [])
+    campos = [{**procedencia[c], "texto": editor.descripcion(plano, c)[0], "unidad": editor.descripcion(plano, c)[1],
+               "exterior": editor.descripcion(plano, c)[2]} for c in editor.campos(plano)]
+    medidas_plano = {c["campo"]: c["valor_plano"] for c in campos if c["unidad"] == "mm"}
+    historial = _correcciones(instancia_id)
+    return {"instancia": {k: instancia[k] for k in ("id", "nombre", "estado", "proyecto_id")},
+            "revision": {k: ultima[k] for k in ("id", "version", "estado", "motivo", "creado")} if ultima else None,
+            "lectura": lectura, "campos": campos, "conflictos": conflictos,
+            "coherencia": editor.coherencia(lectura, [c["campo"] for c in campos if c["fuente"] == "MANUAL"]),
+            "arbol": editor.arbol_mueble(receta) if receta else [],
+            "piezas": [{k: p[k] for k in ("codigo", "modulo", "nombre", "cantidad", "largo", "ancho", "espesor")}
+                       | {"material": (p["material"] or {}).get("nombre"), "formula": p.get("formula", {}),
+                          "correcciones": p["evidencia"].get("correcciones", [])} for p in piezas],
+            "esquema": editor.esquema(lectura, piezas), "evidencias": evidencias_de(instancia_id, medidas_plano),
+            "historial": [{**c, "texto": (editor.descripcion(plano, c["campo"])[0]
+                                          if c["campo"] in procedencia else c["campo"])} for c in historial]}
+
+
+def arbol_proyecto(proyecto_id):
+    """Ambiente > mueble > módulos > componentes > piezas (§12), con la última revisión de cada mueble."""
+    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    ambientes = filas("SELECT id, nombre FROM ambientes WHERE proyecto_id=? ORDER BY nombre", proyecto_id)
+    muebles = filas("""SELECT i.id, i.nombre, i.estado, i.ambiente_id,
+                              (SELECT receta_json FROM recetas_versiones v WHERE v.instancia_id=i.id
+                               ORDER BY version DESC LIMIT 1) AS receta_json,
+                              (SELECT estado FROM recetas_versiones v WHERE v.instancia_id=i.id
+                               ORDER BY version DESC LIMIT 1) AS estado_receta,
+                              (SELECT version FROM recetas_versiones v WHERE v.instancia_id=i.id
+                               ORDER BY version DESC LIMIT 1) AS revision
+                       FROM muebles_instancias i WHERE i.proyecto_id=? AND i.estado NOT IN ('fusionada','descartada')
+                       ORDER BY i.id""", proyecto_id)
+    grupos = [{"ambiente": a["nombre"], "ambiente_id": a["id"], "muebles": []} for a in ambientes]
+    sin = {"ambiente": "Sin ambiente", "ambiente_id": None, "muebles": []}
+    por_id = {g["ambiente_id"]: g for g in grupos}
+    for m in muebles:
+        receta = json.loads(m.pop("receta_json") or "{}")
+        m["codigo"] = (receta.get("identificacion") or {}).get("codigo")
+        m["modulos"] = editor.arbol_mueble(receta) if receta else []
+        por_id.get(m["ambiente_id"], sin)["muebles"].append(m)
+    return [g for g in grupos + [sin] if g["muebles"] or g["ambiente_id"]]
 
 
 # --- revisiones de receta: validar, liberar, exportar y presupuestar (Fase 6, §9, §16, §18) ---
@@ -1585,6 +1870,38 @@ def presupuestar_receta_ruta(receta_version_id):
     c = cuerpo()
     return jsonify(presupuestar_receta(receta_version_id, c.get("presupuesto_id"), c.get("horas") or "0",
                                        c.get("materiales") or {}))
+
+
+@rutas.get("/instancias/<int:instancia_id>/editor")
+def editor_ruta(instancia_id):
+    return jsonify(modelo_editor(instancia_id))
+
+
+@rutas.post("/instancias/<int:instancia_id>/correcciones/vista-previa")
+def vista_previa_ruta(instancia_id):
+    return jsonify(vista_previa(instancia_id, cuerpo().get("cambios")))
+
+
+@rutas.post("/instancias/<int:instancia_id>/correcciones")
+def correcciones_ruta(instancia_id):
+    c = cuerpo()
+    return jsonify(aplicar_correcciones(instancia_id, c.get("cambios"), c.get("motivo")))
+
+
+@rutas.post("/instancias/<int:instancia_id>/confirmar-campos")
+def confirmar_campos_ruta(instancia_id):
+    return jsonify(confirmar_campos(instancia_id, cuerpo().get("campos")))
+
+
+@rutas.post("/instancias/<int:instancia_id>/correcciones/retirar")
+def retirar_ruta(instancia_id):
+    c = cuerpo()
+    return jsonify(retirar_correccion(instancia_id, c.get("campo"), c.get("motivo")))
+
+
+@rutas.get("/proyectos/<int:proyecto_id>/arbol")
+def arbol_ruta(proyecto_id):
+    return jsonify(arbol_proyecto(proyecto_id))
 
 
 @rutas.post("/instancias/<int:instancia_id>/recalcular")

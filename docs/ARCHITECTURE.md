@@ -301,6 +301,68 @@ usan el material vinculado a su modelo, o el que se elija en ese momento. `muebl
 vincula. Un presupuesto aprobado no cambia de estado; se duplica (`presupuestos.duplicado_de`).
 
 **Límites:**
-- La revisión de "campos críticos" cubre las medidas exteriores. El editor de la Fase 7 permitirá revisar
-  campo por campo.
+- La revisión de "campos críticos" cubre las medidas exteriores. Desde la Fase 7 también se cumple revisando
+  campo por campo en el editor 2D (D12).
 - Hay un solo usuario (`local`): la aprobación registra ese usuario.
+
+### D12. Editor 2D y correcciones con procedencia (Fase 7)
+**Modelo editable** (`muebleia/editor/modelo.py`, funciones puras): la lectura del plano (`geometria.leer`)
+no se toca. Las correcciones se aplican encima, sobre una copia, y cada campo dice:
+- su valor;
+- lo que dice el plano;
+- su fuente: VECTOR_DERIVED o MANUAL;
+- si alguien lo revisó;
+- qué corrección lo cambió.
+
+Campos que se pueden corregir:
+- profundidad y zócalo;
+- ancho y alto de cada módulo;
+- ancho y alto de cada puerta;
+- alto de cada cajón;
+- cantidad de estantes, barrales, divisiones y bandejas.
+
+Agregar o quitar puertas y cajones necesita sus medidas: queda para el asistente (Fase 10) o una lectura
+nueva del plano.
+
+**Correcciones (m008):** `correcciones` solo agrega filas: `correccion`, `confirmacion` ("coincide con el
+plano") o `retiro` (vuelve a valer el plano). La vigente de cada campo es la última. Cada fila guarda:
+- el valor del plano en ese momento, el anterior y el nuevo;
+- el motivo, que es obligatorio al corregir;
+- el usuario;
+- la revisión de receta que se calculó con ella.
+
+**Recalcular:** confirmar, recalcular y corregir parten siempre de la lectura del plano más las correcciones
+vigentes. Cada revisión guarda en `despiece_json` la `lectura` (corregida), la `lectura_plano` y la
+`procedencia`.
+
+La receta (D11) lleva por medida exterior su fuente, si está revisada, el valor del plano y la corrección.
+También lista las correcciones aplicadas, y cada pieza dice qué correcciones usó. Revisar las tres medidas
+exteriores campo por campo cumple los "campos críticos" de §16 sin el tilde global.
+
+**Bloqueos nuevos (BLOCKER):**
+- **Conflicto:** la corrección o confirmación se hizo cuando el plano decía otra cosa (llegó una versión
+  nueva). Decide una persona: corrige de nuevo, confirma o retira.
+- **Coherencia:** solo en módulos corregidos. Se detecta cuando las puertas ya no suman el ancho del módulo,
+  una puerta queda más alta que el módulo o los cajones suman más que su alto. Lo leído sin tocar se revisa
+  en la bandeja.
+
+**Vista previa:** calcula con las correcciones pedidas sin escribir nada y muestra:
+- valores antes y después, y lo que dice el plano;
+- piezas afectadas;
+- bloqueos nuevos;
+- el esquema resultante.
+
+Aplicar exige motivo y crea una revisión nueva en una transacción. Si algo falla, no queda nada a medias.
+
+**Interfaz (`web/editor.js`):**
+- **Árbol** ambiente › mueble › módulo › componente › pieza. Hay uno del proyecto y uno del mueble.
+- **Lienzo:** el render de la página del plano con capas de vistas, cotas y selección. Cada cota dice qué
+  medidas del modelo tienen su mismo valor en el plano.
+- **Esquema 2D** de frente, planta y lateral, con cotas. Es derivado del modelo: estantes, divisiones y
+  cajones van en posición aproximada, marcada así, porque el plano no la indica.
+- **Selección:** elegir una pieza la resalta en el esquema y resalta en el plano las cotas de las que
+  salieron sus medidas.
+
+**Límites:**
+- Las cotas se relacionan con los campos por valor (±1 mm) dentro de las vistas del mueble, no por geometría.
+- No hay edición arrastrando sobre el dibujo: se corrigen números.

@@ -223,7 +223,7 @@ def test_migracion_m007_pasa_estados_viejos_a_borrador(tmp_path):
     con.commit()
     con.close()
     r = db.migrar(ruta)
-    assert (r["antes"], r["despues"]) == (6, 7)
+    assert (r["antes"], r["despues"]) == (6, migraciones.ultima())
     con = sqlite3.connect(ruta)
     try:
         assert con.execute("SELECT estado, receta_json FROM recetas_versiones").fetchone() == ("borrador", "{}")

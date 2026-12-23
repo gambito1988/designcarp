@@ -71,6 +71,15 @@ cantos, herrajes, armado y controles. Estados: borrador → en revisión → val
 las medidas exteriores contra el plano. Liberar pide una aprobación que queda registrada. Solo una receta
 liberada se exporta como orden de fabricación. Una revisión se puede agregar a un presupuesto en borrador.
 
+## Editor 2D (Proyectos)
+
+"Abrir en el editor 2D" muestra el plano con las vistas y cotas leídas, el árbol del mueble y un esquema
+de frente, planta y lateral. Elegí una pieza para ver de qué cotas salieron sus medidas.
+
+Para corregir una medida, cambiá el número y apretá "Vista previa": muestra qué piezas cambian y si algo deja
+de cerrar. "Aplicar" pide el motivo y crea una revisión nueva. Lo que decía el plano no se pierde, y "Volver
+al plano" deshace la corrección. "Coincide con el plano" marca una medida como revisada.
+
 ## Incluido
 
 Recetas de muebles con fórmulas y despiece, mano de obra por hora, ganancia e IVA por presupuesto,
