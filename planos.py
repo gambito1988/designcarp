@@ -11,11 +11,11 @@ import pypdfium2 as pdfium
 from flask import Blueprint, jsonify, request, send_file
 from PIL import Image, ImageOps
 
-from db import BASE, Error, db, fila, filas, insertar
+from db import DATOS, Error, db, fila, filas, insertar
 from detector import analizar
 
 rutas = Blueprint("planos", __name__, url_prefix="/api/planos")
-CARPETA = BASE / "planos"
+CARPETA = DATOS / "planos"
 CANDADO = threading.Lock()  # PDFium no admite usarse desde dos hilos a la vez
 # 0,52 · 2,08 · +2.80 (no toma fechas como 30.09.2026)
 COTA = re.compile(r"(?<![\d.,])\+?(\d{1,2}[.,]\d{2})(?![\d]|[.,]\d)")

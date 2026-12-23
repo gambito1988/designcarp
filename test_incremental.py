@@ -1,11 +1,14 @@
 """Prueba del módulo incremental con una base temporal. Ejecutar: python test_incremental.py"""
 import base64
 import json
+import os
 import tempfile
 from pathlib import Path
 
+# base, planos/ y copias/ en una carpeta temporal: nunca se toca la carpeta real del taller
+os.environ["DESIGNCARP_DATOS"] = tempfile.mkdtemp()
 import db
-db.RUTA = Path(tempfile.mkdtemp()) / "prueba.db"
+db.RUTA = db.DATOS / "prueba.db"
 from app import app
 import incremental
 import planos

@@ -9,3 +9,6 @@ build/
 dist/
 dist_instalador/
 *.spec
+
+_prueba_instalado/
+.pytest_cache/

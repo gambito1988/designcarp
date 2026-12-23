@@ -1,6 +1,8 @@
-Flask>=3.0
-pypdfium2>=4.30
-Pillow>=10
-openpyxl>=3.1
-pdfplumber>=0.11
-pywebview>=6.0
+# Versiones fijas: son las probadas. pypdfium2 en especial: un cambio de versión puede cambiar el
+# render y, con él, la huella de cada página (incremental.huella_pagina) -> todas "modificadas".
+Flask==3.1.3
+pypdfium2==5.15.2
+Pillow==13.0.0
+openpyxl==3.1.5
+pdfplumber==0.11.11
+pywebview==6.2.1

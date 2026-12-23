@@ -1,8 +1,9 @@
 """Base de datos local y conversión de números."""
+import os
 import re
 import sqlite3
 import sys
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -10,7 +11,10 @@ from flask import g
 
 BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
 RECURSOS = Path(getattr(sys, "_MEIPASS", "")) if getattr(sys, "frozen", False) else BASE
-RUTA = BASE / "designcarp.db"
+# Carpeta de datos del taller (base, planos/ y copias/). Por defecto, junto al programa como
+# siempre; DESIGNCARP_DATOS permite usar otra (las pruebas usan una carpeta temporal).
+DATOS = Path(os.environ["DESIGNCARP_DATOS"]) if os.environ.get("DESIGNCARP_DATOS") else BASE
+RUTA = DATOS / "designcarp.db"
 
 CONFIG_INICIAL = {
     "local": "", "domicilio": "", "telefono": "", "cuit": "",
@@ -60,34 +64,89 @@ def config():
     return {r["clave"]: r["valor"] for r in filas("SELECT * FROM config")}
 
 
-COLUMNAS = {
-    "materiales": {"espesor": "INTEGER NOT NULL DEFAULT 0", "largo": "INTEGER NOT NULL DEFAULT 0",
-                   "ancho": "INTEGER NOT NULL DEFAULT 0", "veta": "INTEGER NOT NULL DEFAULT 0",
-                   "origen": "TEXT NOT NULL DEFAULT ''"},
-    "presupuestos": {"iva": "INTEGER NOT NULL DEFAULT 0", "modo": "TEXT NOT NULL DEFAULT 'venta'",
-                     "desperdicio": "INTEGER NOT NULL DEFAULT 1500"},
-    "items": {"mueble_id": "INTEGER REFERENCES muebles ON DELETE CASCADE"},
-    "muebles": {"instancia_id": "INTEGER REFERENCES muebles_instancias"},
-}
+def copia_previa(con, ruta, version):
+    """Copia completa de la base antes de migrarla: copias/designcarp-AAAAMMDD-HHMMSS-antes-vN.db"""
+    carpeta = ruta.parent / "copias"
+    carpeta.mkdir(exist_ok=True)
+    base = f"designcarp-{datetime.now():%Y%m%d-%H%M%S}-antes-v{version}"
+    destino, n = carpeta / f"{base}.db", 1
+    while destino.exists():  # dos migraciones en el mismo segundo no se pisan
+        n += 1
+        destino = carpeta / f"{base}-{n}.db"
+    copia = sqlite3.connect(destino)
+    try:
+        con.backup(copia)
+    finally:
+        copia.close()
+    return destino
+
+
+def _literal(texto):
+    return "'" + str(texto).replace("'", "''") + "'"
+
+
+def migrar(ruta=None, lista=None):
+    """Aplica las migraciones pendientes (ver migraciones/__init__.py).
+
+    1. Lee PRAGMA user_version (0 en bases anteriores a este sistema).
+    2. Si hay pendientes y la base ya tenía datos, guarda una copia completa ANTES de tocarla.
+    3. Cada migración corre en UNA transacción junto con el nuevo user_version y su registro
+       en 'migraciones_aplicadas': si falla, se deshace entera y se informa el error.
+    Devuelve {"antes", "despues", "copia"}. Repetirla sin pendientes no hace nada.
+    """
+    import migraciones
+    lista = migraciones.MIGRACIONES if lista is None else lista
+    migraciones.verificar(lista)
+    ruta = Path(ruta or RUTA)
+    ultima = lista[-1].NUMERO if lista else 0
+    tenia_datos = ruta.exists() and ruta.stat().st_size > 0
+    con = sqlite3.connect(ruta, isolation_level=None)  # las transacciones se manejan a mano
+    try:
+        antes = actual = con.execute("PRAGMA user_version").fetchone()[0]
+        if antes > ultima:
+            raise RuntimeError(f"La base es de una versión más nueva del programa (esquema {antes}; este "
+                               f"programa conoce hasta {ultima}). Actualizá DesignCarp antes de abrirla.")
+        pendientes = [m for m in lista if m.NUMERO > antes]
+        copia = copia_previa(con, ruta, antes) if pendientes and tenia_datos else None
+        for m in pendientes:
+            cuerpo = [s.strip().rstrip(";") for s in m.sentencias(con) if s.strip()]
+            cuerpo += [
+                "CREATE TABLE IF NOT EXISTS migraciones_aplicadas(numero INTEGER PRIMARY KEY, "
+                "descripcion TEXT NOT NULL, aplicada TEXT NOT NULL, copia TEXT NOT NULL DEFAULT '')",
+                f"INSERT INTO migraciones_aplicadas VALUES({m.NUMERO}, {_literal(m.DESCRIPCION)}, "
+                f"{_literal(datetime.now().isoformat(timespec='seconds'))}, {_literal(copia.name if copia else '')})",
+                f"PRAGMA user_version = {m.NUMERO}",
+            ]
+            try:
+                # executescript confirma cualquier transacción abierta antes de empezar: por eso
+                # BEGIN y COMMIT van dentro del mismo script y no en llamadas separadas.
+                con.executescript("BEGIN IMMEDIATE;\n" + ";\n".join(cuerpo) + ";\nCOMMIT;")
+            except Exception as e:
+                if con.in_transaction:
+                    con.execute("ROLLBACK")
+                raise RuntimeError(f"Falló la migración {m.NUMERO} ({m.DESCRIPCION}): {e}. La base quedó "
+                                   f"como estaba (esquema {actual})"
+                                   + (f"; además hay una copia en {copia}." if copia else ".")) from e
+            actual = m.NUMERO
+        return {"antes": antes, "despues": actual, "copia": copia}
+    finally:
+        con.close()
 
 
 def iniciar():
-    """Crea las tablas y guarda una copia diaria en la carpeta 'copias'."""
+    """Migra la base si hace falta, completa la configuración y guarda la copia diaria en 'copias'."""
+    migrar()
     con = sqlite3.connect(RUTA)
-    con.executescript((RECURSOS / "schema.sql").read_text(encoding="utf-8"))
-    for tabla, nuevas in COLUMNAS.items():  # actualiza bases creadas con la versión anterior
-        existentes = {r[1] for r in con.execute(f"PRAGMA table_info({tabla})")}
-        for nombre, tipo in nuevas.items():
-            if nombre not in existentes:
-                con.execute(f"ALTER TABLE {tabla} ADD COLUMN {nombre} {tipo}")
-    con.executemany("INSERT OR IGNORE INTO config VALUES(?,?)", CONFIG_INICIAL.items())
-    con.commit()
-    carpeta = RUTA.parent / "copias"
-    carpeta.mkdir(exist_ok=True)
-    copia = sqlite3.connect(carpeta / f"designcarp-{date.today()}.db")
-    con.backup(copia)
-    copia.close()
-    con.close()
+    try:
+        con.executemany("INSERT OR IGNORE INTO config VALUES(?,?)", CONFIG_INICIAL.items())
+        con.commit()
+        carpeta = RUTA.parent / "copias"
+        carpeta.mkdir(exist_ok=True)
+        copia = sqlite3.connect(carpeta / f"designcarp-{date.today()}.db")
+        con.backup(copia)
+        copia.close()
+    finally:
+        con.close()
 
 
 def numero(texto, decimales=2, cero=False):

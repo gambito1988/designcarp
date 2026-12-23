@@ -69,8 +69,31 @@ copia de seguridad fuera del disco.
 
 La vista del cliente no es una factura. Confirmar con un contador los datos legales y el IVA.
 
-## Prueba
+## Copias de seguridad y recuperación
 
-`python test_calculo.py`
+- Cada vez que se abre, la app guarda `copias/designcarp-AAAA-MM-DD.db` (la última apertura del día).
+- Antes de actualizar la estructura de la base (al instalar una versión nueva), guarda además una copia completa
+  `copias/designcarp-AAAAMMDD-HHMMSS-antes-vN.db`, que no se pisa nunca.
+- Para recuperar: cerrar la app, renombrar `designcarp.db` (por ejemplo a `designcarp-roto.db`), copiar la copia
+  elegida como `designcarp.db` y volver a abrir. Si la copia es de una versión anterior, la app la actualiza sola
+  (y antes guarda otra copia).
+- `copias/` está en el mismo disco: conviene copiarla también a un pendrive o a la nube.
+- La carpeta de datos (base, `planos/`, `copias/`) se puede cambiar con la variable de entorno `DESIGNCARP_DATOS`.
+
+## Pruebas
+
+```
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest
+```
+
+Corre las pruebas de `tests/` y los scripts originales (`test_calculo.py`, `test_recetas.py`,
+`test_incremental.py`, que también se pueden correr solos). Todas usan una carpeta temporal: no tocan la base ni
+los planos del taller.
+
+Para probar una actualización de la base sin riesgo: `.venv\Scripts\python scripts\verificar_migracion.py`
+copia `designcarp.db` a una carpeta temporal, la actualiza y compara tabla por tabla.
+
+Documentación técnica de MuebleIA en `docs/` (`AUDIT_REPORT.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`).
 
 Ejemplo: `cargar_ejemplo_rodriguez.bat` carga el presupuesto de los dos roperos del plano (horas supuestas).

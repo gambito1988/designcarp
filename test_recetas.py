@@ -1,9 +1,12 @@
 """Prueba completa con una base temporal. Ejecutar: python test_recetas.py"""
+import os
 import tempfile
 from pathlib import Path
 
+# base, planos/ y copias/ en una carpeta temporal: nunca se toca la carpeta real del taller
+os.environ["DESIGNCARP_DATOS"] = tempfile.mkdtemp()
 import db
-db.RUTA = Path(tempfile.mkdtemp()) / "prueba.db"
+db.RUTA = db.DATOS / "prueba.db"
 from app import app
 from recetas import evaluar
 
