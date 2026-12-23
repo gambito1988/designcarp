@@ -20,6 +20,7 @@ CANDADO = threading.Lock()  # PDFium no admite usarse desde dos hilos a la vez
 # 0,52 · 2,08 · +2.80 (no toma fechas como 30.09.2026)
 COTA = re.compile(r"(?<![\d.,])\+?(\d{1,2}[.,]\d{2})(?![\d]|[.,]\d)")
 ESCALA = 2.5
+MAX_PAGINAS = 200  # un juego de planos de obra rara vez llega a 100; más que esto es un error o un abuso
 
 
 def pagina_de(pid, n, usar):
@@ -91,17 +92,15 @@ def imagen_a_pdf(contenido):
     return salida.getvalue()
 
 
-@rutas.post("")
-def subir():
-    f = request.get_json(silent=True) or {}
-    try:
-        contenido = base64.b64decode(f.get("contenido", ""), validate=True)
-    except (binascii.Error, ValueError, TypeError):
-        raise Error("No se pudo leer el archivo.")
-    if len(contenido) > 20 * 1024 * 1024:
-        raise Error("El archivo supera los 20 MB.")
-    original = None
+def preparar(contenido):
+    """Valida un archivo subido y lo deja listo para guardar.
+
+    Devuelve (pdf, original, formato, paginas): pdf es lo que se procesa; original son los bytes
+    de la imagen tal como llegó (None si ya era un PDF); formato es 'pdf', 'png' o 'jpg'.
+    El tipo se decide por los primeros bytes del archivo, nunca por el nombre."""
+    original, formato = None, "pdf"
     if contenido.startswith((b"\xff\xd8\xff", b"\x89PNG")):
+        formato = "png" if contenido.startswith(b"\x89PNG") else "jpg"
         original, contenido = contenido, imagen_a_pdf(contenido)
     if not contenido.startswith(b"%PDF"):
         raise Error("Tiene que ser un PDF, JPG o PNG.")
@@ -112,12 +111,40 @@ def subir():
             doc.close()
         except pdfium.PdfiumError:
             raise Error("El PDF está dañado o tiene contraseña.")
+    if not paginas:
+        raise Error("El PDF no tiene páginas.")
+    if paginas > MAX_PAGINAS:
+        raise Error(f"El PDF tiene {paginas} páginas; el máximo es {MAX_PAGINAS}. Dividilo en partes.")
+    return contenido, original, formato, paginas
+
+
+def guardar_archivos(pdf, original, formato):
+    """Escribe el PDF (y la imagen original, con el mismo nombre) en la carpeta de planos.
+    Devuelve el nombre del PDF. Nunca se usa el nombre recibido como ruta."""
     CARPETA.mkdir(exist_ok=True)
-    archivo = f"{uuid.uuid4().hex}.pdf"  # nunca se usa el nombre recibido como ruta
-    (CARPETA / archivo).write_bytes(contenido)
+    archivo = f"{uuid.uuid4().hex}.pdf"
+    (CARPETA / archivo).write_bytes(pdf)
     if original:  # el documento original se conserva sin tocar
-        extension = "png" if original.startswith(b"\x89PNG") else "jpg"
-        (CARPETA / archivo).with_suffix("." + extension).write_bytes(original)
+        (CARPETA / archivo).with_suffix("." + formato).write_bytes(original)
+    return archivo
+
+
+def borrar_archivos(archivo):
+    for extension in (".pdf", ".jpg", ".png"):
+        (CARPETA / archivo).with_suffix(extension).unlink(missing_ok=True)
+
+
+@rutas.post("")
+def subir():
+    f = request.get_json(silent=True) or {}
+    try:
+        contenido = base64.b64decode(f.get("contenido", ""), validate=True)
+    except (binascii.Error, ValueError, TypeError):
+        raise Error("No se pudo leer el archivo.")
+    if len(contenido) > 20 * 1024 * 1024:
+        raise Error("El archivo supera los 20 MB.")
+    pdf, original, formato, paginas = preparar(contenido)
+    archivo = guardar_archivos(pdf, original, formato)
     nuevo = insertar("planos", nombre=str(f.get("nombre") or "plano.pdf")[:150], archivo=archivo,
                      paginas=paginas, subido=date.today().isoformat())
     db().commit()
@@ -165,8 +192,13 @@ def imagen(pid, n):
 @rutas.delete("/<int:pid>")
 def borrar(pid):
     plano = fila("SELECT * FROM planos WHERE id=?", pid)
+    vinculado = filas("""SELECT d.version_documento, p.nombre AS proyecto FROM documentos d
+                         JOIN proyectos p ON p.id=d.proyecto_id WHERE d.plano_id_legacy=?""", pid)
+    if vinculado:
+        v = vinculado[0]
+        raise Error(f"Este plano es la versión {v['version_documento']} de un documento del proyecto "
+                    f"«{v['proyecto']}». Los documentos de un proyecto no se borran: se conservan como historial.")
     db().execute("DELETE FROM planos WHERE id=?", (pid,))
     db().commit()
-    for extension in (".pdf", ".jpg", ".png"):
-        (CARPETA / plano["archivo"]).with_suffix(extension).unlink(missing_ok=True)
+    borrar_archivos(plano["archivo"])
     return jsonify({})

@@ -96,4 +96,6 @@ copia `designcarp.db` a una carpeta temporal, la actualiza y compara tabla por t
 
 Documentación técnica de MuebleIA en `docs/` (`AUDIT_REPORT.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`).
 
-Ejemplo: `cargar_ejemplo_rodriguez.bat` carga el presupuesto de los dos roperos del plano (horas supuestas).
+Ejemplo: `cargar_ejemplo_rodriguez.bat` carga el presupuesto de los dos roperos del plano Rodríguez Peña.
+Sus medidas y horas son **hipótesis sin verificar** contra el plano original: sirve para ver cómo funciona,
+no para fabricar ni cotizar.

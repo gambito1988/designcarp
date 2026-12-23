@@ -13,7 +13,6 @@ import json
 import uuid
 from datetime import date, datetime
 
-import pypdfium2 as pdfium
 from flask import Blueprint, jsonify, request
 
 import desarme
@@ -21,7 +20,8 @@ import geometria
 import normalizador
 from db import Error, actualizar, config, db, fila, filas, insertar, numero, texto
 from detector import analizar
-from planos import CANDADO, CARPETA, cotas, pagina_de, texto_de
+from muebleia import eventos
+from planos import CANDADO, CARPETA, borrar_archivos, cotas, guardar_archivos, pagina_de, preparar, texto_de
 
 rutas = Blueprint("incremental", __name__, url_prefix="/api/incremental")
 VERSION_MOTOR = "1.0.0"
@@ -45,52 +45,57 @@ def _pesos():
 
 
 def registrar_proyecto(nombre, cliente_id=None):
-    pid = insertar("proyectos", nombre=texto(nombre, "nombre"), cliente_id=cliente_id, estado="activo",
+    nombre = texto(nombre, "nombre")
+    pid = insertar("proyectos", nombre=nombre, cliente_id=cliente_id, estado="activo",
                    creado=date.today().isoformat())
+    eventos.registrar(pid, "proyecto", pid, "proyecto_creado", despues={"nombre": nombre, "cliente_id": cliente_id})
     db().commit()
     return {"id": pid}
 
 
 def registrar_documento(proyecto_id, contenido, nombre_original, reemplaza_documento_id=None):
+    """Guarda un PDF, JPG o PNG en el proyecto. El hash es el del archivo TAL COMO LLEGÓ (no el del PDF
+    derivado de una imagen, que cambia en cada conversión), así que subir dos veces la misma foto
+    también se detecta como repetida."""
     fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)  # valida que exista
     hash_sha256 = hashlib.sha256(contenido).hexdigest()
     existente = filas("SELECT id FROM documentos WHERE proyecto_id=? AND hash_sha256=?", proyecto_id, hash_sha256)
     if existente:
         return {"id": existente[0]["id"], "duplicado": True}
-    if not contenido.startswith(b"%PDF"):
-        raise Error("Tiene que ser un PDF.")
-    with CANDADO:
-        try:
-            doc = pdfium.PdfDocument(contenido)
-            paginas_total = len(doc)
-            doc.close()
-        except pdfium.PdfiumError:
-            raise Error("El PDF está dañado o tiene contraseña.")
+    pdf, original, formato, paginas_total = preparar(contenido)
     # Todas las validaciones que pueden fallar se hacen antes de crear el archivo
     # y la fila legacy. Así una referencia de versión inválida no deja residuos.
     anterior, version, cadena_id = None, 1, 0
     if reemplaza_documento_id:
         anterior = fila("SELECT * FROM documentos WHERE id=? AND proyecto_id=?", reemplaza_documento_id, proyecto_id)
+        if anterior["estado"] == "superado":
+            raise Error("Ese plano ya tiene una versión más nueva: elegí la última versión para reemplazarla.")
         version, cadena_id = anterior["version_documento"] + 1, anterior["cadena_id"]
-    CARPETA.mkdir(exist_ok=True)
-    archivo = f"{uuid.uuid4().hex}.pdf"
-    ruta_archivo = CARPETA / archivo
+    nombre = str(nombre_original)[:150]
+    archivo = guardar_archivos(pdf, original, formato)
     try:
-        ruta_archivo.write_bytes(contenido)
-        plano_id = insertar("planos", nombre=str(nombre_original)[:150], archivo=archivo, paginas=paginas_total,
+        plano_id = insertar("planos", nombre=nombre, archivo=archivo, paginas=paginas_total,
                             subido=date.today().isoformat())
         did = insertar("documentos", proyecto_id=proyecto_id, plano_id_legacy=plano_id,
-                       nombre_original=str(nombre_original)[:150], hash_sha256=hash_sha256, tamano_bytes=len(contenido),
+                       nombre_original=nombre, hash_sha256=hash_sha256, tamano_bytes=len(contenido),
                        version_documento=version, cadena_id=cadena_id, reemplaza_documento_id=reemplaza_documento_id,
-                       estado="activo", subido=date.today().isoformat())
+                       estado="activo", subido=date.today().isoformat(), formato_original=formato)
         if not cadena_id:  # primer documento de una cadena: la cadena es él mismo
             actualizar("documentos", did, cadena_id=did)
+        descripcion = {"nombre": nombre, "version": version, "formato": formato, "paginas": paginas_total,
+                       "sha256": hash_sha256, "bytes": len(contenido)}
         if anterior:
             actualizar("documentos", anterior["id"], estado="superado")
+            eventos.registrar(proyecto_id, "documento", anterior["id"], "documento_superado",
+                              {"estado": anterior["estado"]}, {"estado": "superado", "reemplazado_por": did})
+            eventos.registrar(proyecto_id, "documento", did, "documento_nueva_version",
+                              {"documento_anterior": anterior["id"]}, descripcion)
+        else:
+            eventos.registrar(proyecto_id, "documento", did, "documento_subido", despues=descripcion)
         db().commit()
     except Exception:
         db().rollback()
-        ruta_archivo.unlink(missing_ok=True)
+        borrar_archivos(archivo)
         raise
     return {"id": did, "duplicado": False, "plano_id": plano_id}
 
@@ -338,6 +343,8 @@ def confirmar_instancia(instancia_id, opciones=None):
                                              "avisos": resultado["avisos"], "profundidad": resultado["profundidad"]}),
                    estado="borrador", motivo="generado desde el plano (geometría)", creado=datetime.now().isoformat())
     actualizar("muebles_instancias", instancia_id, estado="confirmada", actualizado=datetime.now().isoformat())
+    eventos.registrar(instancia["proyecto_id"], "instancia", instancia_id, "despiece_generado",
+                      {"estado": instancia["estado"]}, {"estado": "confirmada", "version": siguiente, "perfil": perfil})
     db().commit()
     return {"id": vid, "version": siguiente}
 
@@ -453,8 +460,10 @@ def cambiar_estado_proyecto(proyecto_id):
     estado = cuerpo().get("estado")
     if estado not in ("activo", "archivado"):
         raise Error("Estado de proyecto no válido.")
-    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    anterior = fila("SELECT estado FROM proyectos WHERE id=?", proyecto_id)["estado"]
     actualizar("proyectos", proyecto_id, estado=estado)
+    if anterior != estado:
+        eventos.registrar(proyecto_id, "proyecto", proyecto_id, "proyecto_estado", {"estado": anterior}, {"estado": estado})
     db().commit()
     return jsonify({})
 
@@ -513,6 +522,7 @@ def listar_instancias(proyecto_id):
             c["otra"] = fila("SELECT id, nombre, estado FROM muebles_instancias WHERE id=?", otra_id)
         i["versiones"] = filas("SELECT * FROM recetas_versiones WHERE instancia_id=? ORDER BY version DESC", i["id"])
         i["origen_geometria"] = _origen_geometria(i["id"]) is not None
+        i["ambientes_sugeridos"] = ambientes_sugeridos(i["id"])
     return jsonify(instancias)
 
 
@@ -524,11 +534,20 @@ def resolver_coincidencia(cid):
     fc = fila("SELECT * FROM posibles_coincidencias WHERE id=?", cid)
     if fc["estado_revision"] != "pendiente":
         raise Error("Esta coincidencia ya fue revisada.")
+    nueva = fila("SELECT * FROM muebles_instancias WHERE id=?", fc["instancia_nueva_id"])
     if decision == "fusionar":
         _fusionar(fc["instancia_nueva_id"], fc["instancia_existente_id"])
         actualizar("posibles_coincidencias", cid, estado_revision="fusionada", revisado=datetime.now().isoformat())
+        eventos.registrar(nueva["proyecto_id"], "instancia", nueva["id"], "instancia_fusionada",
+                          {"estado": nueva["estado"]},
+                          {"estado": "fusionada", "en_instancia": fc["instancia_existente_id"], "coincidencia": cid,
+                           "puntaje": fc["puntaje"], "razones": json.loads(fc["razones_json"])})
     else:
         actualizar("posibles_coincidencias", cid, estado_revision="rechazada", revisado=datetime.now().isoformat())
+        eventos.registrar(nueva["proyecto_id"], "coincidencia", cid, "coincidencia_rechazada",
+                          {"estado_revision": "pendiente"},
+                          {"estado_revision": "rechazada", "instancias": [fc["instancia_nueva_id"], fc["instancia_existente_id"]],
+                           "puntaje": fc["puntaje"]})
     db().commit()
     return jsonify({})
 
@@ -540,8 +559,10 @@ def confirmar(instancia_id):
 
 @rutas.post("/instancias/<int:instancia_id>/descartar")
 def descartar(instancia_id):
-    fila("SELECT id FROM muebles_instancias WHERE id=?", instancia_id)
+    i = fila("SELECT * FROM muebles_instancias WHERE id=?", instancia_id)
     actualizar("muebles_instancias", instancia_id, estado="descartada", actualizado=datetime.now().isoformat())
+    eventos.registrar(i["proyecto_id"], "instancia", instancia_id, "instancia_descartada",
+                      {"estado": i["estado"]}, {"estado": "descartada"})
     db().commit()
     return jsonify({})
 
@@ -556,10 +577,74 @@ def ver_perfil(proyecto_id):
 def guardar_perfil(proyecto_id):
     fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
     f = cuerpo()
-    insertar("perfiles_constructivos", proyecto_id=proyecto_id,
-             nombre=texto(f.get("nombre") or "Perfil del proyecto", "nombre"),
-             espesor=numero(f.get("espesor") or "18", 0), luz=numero(f.get("luz") or "3", 0, True),
-             retiro=numero(f.get("retiro") or "0", 0, True), fondo=numero(f.get("fondo") or "3", 1, True),
-             creado=date.today().isoformat())
+    antes = perfil_de(proyecto_id)
+    pid = insertar("perfiles_constructivos", proyecto_id=proyecto_id,
+                   nombre=texto(f.get("nombre") or "Perfil del proyecto", "nombre"),
+                   espesor=numero(f.get("espesor") or "18", 0), luz=numero(f.get("luz") or "3", 0, True),
+                   retiro=numero(f.get("retiro") or "0", 0, True), fondo=numero(f.get("fondo") or "3", 1, True),
+                   creado=date.today().isoformat())
+    eventos.registrar(proyecto_id, "perfil", pid, "perfil_guardado", antes, perfil_de(proyecto_id))
     db().commit()
     return jsonify(perfil_de(proyecto_id))
+
+
+# --- ambientes (Fase 1) e historial de cambios ---
+
+def ambientes_sugeridos(instancia_id):
+    """Ambientes que el TEXTO de las páginas donde aparece este mueble menciona. Es solo una pista
+    para quien revisa (§7 de la especificación): nunca se asigna sola."""
+    return [json.loads(r["valor_json"]) for r in filas(
+        """SELECT DISTINCT valor_json FROM observaciones WHERE tipo='ambiente' AND pagina_id IN
+           (SELECT pagina_id FROM observaciones WHERE instancia_id=?) ORDER BY valor_json""", instancia_id)]
+
+
+@rutas.get("/proyectos/<int:proyecto_id>/ambientes")
+def listar_ambientes(proyecto_id):
+    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    ambientes = filas("SELECT * FROM ambientes WHERE proyecto_id=? ORDER BY nombre COLLATE NOCASE", proyecto_id)
+    for a in ambientes:
+        a["muebles"] = db().execute("""SELECT COUNT(*) FROM muebles_instancias WHERE ambiente_id=?
+                                       AND estado NOT IN ('fusionada','descartada')""", (a["id"],)).fetchone()[0]
+    return jsonify(ambientes)
+
+
+@rutas.post("/proyectos/<int:proyecto_id>/ambientes")
+def crear_ambiente(proyecto_id):
+    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    f = cuerpo()
+    nombre = texto(f.get("nombre"), "nombre del ambiente")[:100]
+    codigo = str(f.get("codigo_ubicacion") or "").strip()[:50]
+    if filas("SELECT id FROM ambientes WHERE proyecto_id=? AND nombre=? COLLATE NOCASE", proyecto_id, nombre):
+        raise Error(f"Ya hay un ambiente «{nombre}» en este proyecto.")
+    aid = insertar("ambientes", proyecto_id=proyecto_id, nombre=nombre, codigo_ubicacion=codigo,
+                   creado=date.today().isoformat())
+    eventos.registrar(proyecto_id, "ambiente", aid, "ambiente_creado", despues={"nombre": nombre, "codigo_ubicacion": codigo})
+    db().commit()
+    return jsonify({"id": aid})
+
+
+@rutas.post("/instancias/<int:instancia_id>/ambiente")
+def asignar_ambiente(instancia_id):
+    """Asigna (o quita, con ambiente_id vacío) el ambiente de un mueble. Decisión humana: queda en el historial."""
+    i = fila("SELECT * FROM muebles_instancias WHERE id=?", instancia_id)
+    if i["estado"] in ("fusionada", "descartada"):
+        raise Error("Ese mueble ya no está activo (fue fusionado o descartado).")
+    valor = cuerpo().get("ambiente_id")
+    nuevo = None
+    if valor not in (None, ""):
+        try:
+            nuevo = fila("SELECT id FROM ambientes WHERE id=? AND proyecto_id=?", int(valor), i["proyecto_id"])["id"]
+        except (TypeError, ValueError):
+            raise Error("Ambiente no válido.")
+    if nuevo != i["ambiente_id"]:
+        actualizar("muebles_instancias", instancia_id, ambiente_id=nuevo, actualizado=datetime.now().isoformat())
+        eventos.registrar(i["proyecto_id"], "instancia", instancia_id, "instancia_ambiente",
+                          {"ambiente_id": i["ambiente_id"]}, {"ambiente_id": nuevo})
+    db().commit()
+    return jsonify({})
+
+
+@rutas.get("/proyectos/<int:proyecto_id>/eventos")
+def listar_eventos(proyecto_id):
+    fila("SELECT id FROM proyectos WHERE id=?", proyecto_id)
+    return jsonify(eventos.del_proyecto(proyecto_id))

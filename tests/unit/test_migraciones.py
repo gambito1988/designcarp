@@ -100,8 +100,8 @@ def test_base_de_la_primera_version_conserva_sus_datos_y_deja_copia_previa(tmp_p
         assert con.execute("SELECT iva, modo, desperdicio FROM presupuestos").fetchone() == (0, "venta", 1500)
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        registro = con.execute("SELECT numero, copia FROM migraciones_aplicadas").fetchone()
-        assert registro == (1, r["copia"].name)
+        registro = con.execute("SELECT numero, copia FROM migraciones_aplicadas ORDER BY numero").fetchall()
+        assert registro == [(m.NUMERO, r["copia"].name) for m in migraciones.MIGRACIONES]
 
 
 def test_base_legada_y_base_nueva_terminan_con_el_mismo_esquema(tmp_path):
@@ -121,10 +121,11 @@ def test_base_actual_sin_numero_de_version(tmp_path):
             for nombre, tipo in nuevas.items():
                 con.execute(f"ALTER TABLE {tabla} ADD COLUMN {nombre} {tipo}")
         con.execute("INSERT INTO proyectos(nombre, creado) VALUES('Obra', '2026-12-09')")
-    esquema = columnas(ruta)
     r = db.migrar(ruta)
     assert r["despues"] == migraciones.ultima() and r["copia"] is not None
-    assert columnas(ruta) == {**esquema, "migraciones_aplicadas": {"numero", "descripcion", "aplicada", "copia"}}
+    nueva = tmp_path / "nueva.db"
+    db.migrar(nueva)
+    assert columnas(ruta) == columnas(nueva)
     with conectar(ruta) as con:
         assert con.execute("SELECT nombre FROM proyectos").fetchall() == [("Obra",)]
 
@@ -132,17 +133,18 @@ def test_base_actual_sin_numero_de_version(tmp_path):
 def test_una_migracion_que_falla_no_deja_nada_a_medias(tmp_path):
     ruta = tmp_path / "f.db"
     db.migrar(ruta)
-    falsa = SimpleNamespace(__name__="m002_falsa", NUMERO=2, DESCRIPCION="falla a propósito",
+    n = migraciones.ultima()
+    falsa = SimpleNamespace(__name__="m_falsa", NUMERO=n + 1, DESCRIPCION="falla a propósito",
                             sentencias=lambda con: ["CREATE TABLE tabla_nueva(x INTEGER)",
                                                     "INSERT INTO tabla_que_no_existe VALUES(1)"])
-    with pytest.raises(RuntimeError, match="Falló la migración 2"):
-        db.migrar(ruta, [m001_base, falsa])
-    assert version(ruta) == 1
+    with pytest.raises(RuntimeError, match=f"Falló la migración {n + 1}"):
+        db.migrar(ruta, [*migraciones.MIGRACIONES, falsa])
+    assert version(ruta) == n
     cols = columnas(ruta)
     assert "tabla_nueva" not in cols
     with conectar(ruta) as con:
-        assert con.execute("SELECT MAX(numero) FROM migraciones_aplicadas").fetchone() == (1,)
-    assert len(list((tmp_path / "copias").glob("*-antes-v1.db"))) == 1  # la copia previa sí quedó
+        assert con.execute("SELECT MAX(numero) FROM migraciones_aplicadas").fetchone() == (n,)
+    assert len(list((tmp_path / "copias").glob(f"*-antes-v{n}.db"))) == 1  # la copia previa sí quedó
 
 
 def test_base_de_una_version_mas_nueva_no_se_toca(tmp_path):
@@ -176,3 +178,21 @@ def test_iniciar_migra_completa_config_y_guarda_copia_diaria(tmp_path, monkeypat
     assert any(len(n) == len("designcarp-2026-12-23.db") for n in copias)
     db.iniciar()  # segunda apertura: ninguna copia previa nueva
     assert len([n for n in (tmp_path / "copias").iterdir() if "-antes-" in n.name]) == 1
+
+
+def test_migracion_por_etapas_igual_que_de_una_vez(tmp_path):
+    """Una base que quedó en una versión intermedia (por ejemplo, abierta con la Fase 0.5) llega al
+    mismo esquema que una migrada de una sola vez, conserva sus datos y deja su copia previa."""
+    por_etapas, directa = tmp_path / "etapas" / "d.db", tmp_path / "directa" / "d.db"
+    for ruta in (por_etapas, directa):
+        ruta.parent.mkdir()
+        base_legada(ruta)
+    antes = volcado(por_etapas, HISTORICAS)
+    for n in range(1, migraciones.ultima() + 1):
+        r = db.migrar(por_etapas, migraciones.MIGRACIONES[:n])
+        assert (r["antes"], r["despues"]) == (n - 1, n) and r["copia"].name.endswith(f"-antes-v{n - 1}.db")
+    db.migrar(directa)
+    assert columnas(por_etapas) == columnas(directa)
+    despues = volcado(por_etapas, HISTORICAS)
+    for tabla in HISTORICAS:
+        assert [f[:len(antes[tabla][0])] for f in despues[tabla]] == antes[tabla], tabla

@@ -300,8 +300,24 @@ app.register_blueprint(incremental.rutas)
 app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024
 
 
+def pantalla_de_error(mensaje):
+    """Página que se muestra en la ventana cuando la base no se puede abrir (por ejemplo, porque es
+    de una versión más nueva del programa). Sin esto la ventana nunca aparecía y no se veía el motivo."""
+    from html import escape
+    return ("<!doctype html><meta charset='utf-8'><title>DesignCarp</title>"
+            "<body style='font-family:system-ui;max-width:42rem;margin:3rem auto;line-height:1.5'>"
+            "<h1>DesignCarp no pudo abrir la base de datos</h1>"
+            f"<p>{escape(mensaje)}</p>"
+            "<p>No se modificó nada. Las copias de seguridad están en la carpeta <code>copias</code>.</p></body>")
+
+
 if __name__ == "__main__":
-    iniciar()
+    try:
+        iniciar()
+    except Exception as e:  # cualquier falla al abrir o migrar la base se muestra, nunca se oculta
+        webview.create_window("DesignCarp", html=pantalla_de_error(str(e)), width=800, height=400)
+        webview.start()
+        raise SystemExit(1)
     threading.Thread(
         target=lambda: app.run(host="127.0.0.1", port=PUERTO, use_reloader=False, threaded=True),
         daemon=True,

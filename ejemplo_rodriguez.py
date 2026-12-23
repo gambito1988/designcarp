@@ -1,6 +1,9 @@
 """Carga en tu base el presupuesto de ejemplo de los dos roperos del plano Rodríguez Peña.
 
-Medidas leídas del plano 'Detalle roperos' (30/09/2026). Las HORAS son supuestas: revisalas.
+HIPÓTESIS, NO DATOS APROBADOS: las medidas se tomaron a mano de una lectura preliminar del plano
+'Detalle roperos' (30/09/2026) y nunca se verificaron contra el PDF original; las HORAS son
+supuestas. Sirve para ver cómo funciona un presupuesto, no para fabricar ni cotizar
+(Especificación Maestra §22: volver a extraerlas del plano y revisarlas antes de usarlas).
 """
 import sys
 
@@ -66,6 +69,7 @@ def main():
                                                "horas": horas, **medidas})
     enviar(f"presupuestos/{pid}/placas-enteras", {})
     print(f"Listo: presupuesto N.º {pid} cargado.")
+    print("ATENCIÓN: medidas y horas son hipótesis sin verificar contra el plano. No usar para fabricar.")
     return c, pid
 
 

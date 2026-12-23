@@ -105,12 +105,14 @@ Clasificación de cada hallazgo: **C** = confirmado (con una prueba ejecutada o 
 | 11 | No existen ambientes, componentes, piezas, catálogo de herrajes, `change_events` ni `approvals` | C | §5, §14 | Fases 1, 5 y 6 |
 | 12 | El único estado de receta es "borrador" | C | §9, §16 | Fase 6 |
 | 13 | Un presupuesto aprobado puede volver a borrador y editarse | C | §9 | Fase 6 |
-| 14 | Borrar un plano vinculado a un documento da error 500 (falla de clave foránea; los datos quedan protegidos) | C (probado) | robustez | Fase 1 |
-| 15 | La sección Proyectos solo acepta PDF | C (probado) | §6.1 | Fase 1 |
-| 16 | No hay límite de páginas por archivo | C | §19 | Fase 1 |
-| 17 | `ejemplo_rodriguez.py` presenta medidas del plano Rodríguez Peña como datos, aunque son hipótesis sin aprobar | C | §22 | Fase 1 (marcarlas así) |
+| 14 | Borrar un plano vinculado a un documento da error 500 (falla de clave foránea; los datos quedan protegidos) | C (probado) | robustez | **Resuelto en Fase 1** |
+| 15 | La sección Proyectos solo acepta PDF | C (probado) | §6.1 | **Resuelto en Fase 1** |
+| 16 | No hay límite de páginas por archivo | C | §19 | **Resuelto en Fase 1** |
+| 17 | `ejemplo_rodriguez.py` presenta medidas del plano Rodríguez Peña como datos, aunque son hipótesis sin aprobar | C | §22 | **Resuelto en Fase 1** |
 | 18 | El nombre `muebles` (mueble dentro de un presupuesto) choca con `muebles_instancias` | C | claridad | se documenta; no se renombra |
-| 19 | (Surge con la Fase 0.5) Si la app se abre con una base de una versión más nueva, se niega a abrirla pero el mensaje no se ve en la ventana | C | robustez | Fase 1 |
+| 19 | (Surge con la Fase 0.5) Si la app se abre con una base de una versión más nueva, se niega a abrirla pero el mensaje no se ve en la ventana | C | robustez | **Resuelto en Fase 1** |
+| 20 | El criterio "mismo ambiente" del puntaje de coincidencias nunca suma: la observación de ambiente se guarda sin instancia y `_atributos()` solo lee observaciones con instancia | C (probado) | §8.2 | Fase 4 (rehacer el puntaje) |
+| 21 | Se podía subir una versión nueva de un documento ya superado, lo que dejaba dos "últimas versiones" en la misma cadena | C (código) | §9 | **Resuelto en Fase 1** |
 
 ## 7. Compatibilidad: lo que no se puede perder
 

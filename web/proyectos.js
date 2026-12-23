@@ -10,12 +10,14 @@ async function cargarProyectos() {
 
 async function cargarProyectoDatos() {
   try {
-    const [documentos, instancias, perfil] = await Promise.all([
+    const [documentos, instancias, perfil, ambientes, eventos] = await Promise.all([
       api(`incremental/proyectos/${proyectoAbierto}/documentos`),
       api(`incremental/proyectos/${proyectoAbierto}/instancias`),
       api(`incremental/proyectos/${proyectoAbierto}/perfil`),
+      api(`incremental/proyectos/${proyectoAbierto}/ambientes`),
+      api(`incremental/proyectos/${proyectoAbierto}/eventos`),
     ]);
-    proyectoDatos = { documentos, instancias, perfil };
+    proyectoDatos = { documentos, instancias, perfil, ambientes, eventos };
     avisar(""); dibujar();
   } catch (x) { avisar(x.message); }
 }
@@ -35,11 +37,11 @@ function vistaProyectos() {
 
 function vistaDocumentos(documentos) {
   const opciones = documentos.map((d) => `<option value="${d.id}">${esc(d.nombre_original)} (v${d.version_documento})</option>`).join("");
-  const subir = `<div class="panel-form"><label>Subir un plano a este proyecto (PDF)<input type="file" id="pdf-proyecto" accept="application/pdf"></label>
+  const subir = `<div class="panel-form"><label>Subir un plano a este proyecto (PDF, JPG o PNG)<input type="file" id="pdf-proyecto" accept="application/pdf,image/png,image/jpeg"></label>
     ${documentos.length ? `<label>¿Es una versión nueva de un plano ya subido?<select id="reemplaza-documento">
       <option value="">No, es un plano nuevo</option>${opciones}</select></label>` : ""}</div>`;
   return subir + tabla(["Plano", "Versión", "Estado", ""], documentos.map((d) => `<tr>
-    <td>${esc(d.nombre_original)}${d.historial.length > 1 ? ` <span class="suave">(${d.historial.length} versiones)</span>` : ""}</td>
+    <td>${esc(d.nombre_original)}${d.formato_original && d.formato_original !== "pdf" ? ` <span class="suave">(imagen ${esc(d.formato_original.toUpperCase())}, sin cotas legibles)</span>` : ""}${d.historial.length > 1 ? ` <span class="suave">(${d.historial.length} versiones)</span>` : ""}</td>
     <td>v${d.version_documento}</td><td>${d.estado === "superado" ? "superado por una versión nueva" : d.estado}</td>
     <td>${d.estado === "activo" ? boton("procesardoc", d.id, "Procesar / reprocesar") : ""}</td></tr>`),
     "Todavía no subiste ningún plano a este proyecto.");
@@ -57,6 +59,45 @@ function vistaPerfil(perfil) {
     <p class="suave">Se usa al confirmar un mueble y generar su despiece. Si no guardás uno, se usan los valores habituales de la carpintería.</p></details>`;
 }
 
+function vistaAmbientes(ambientes) {
+  return `<details><summary class="boton">Ambientes de este proyecto (${ambientes.length})</summary>
+    <form data-incrruta="ambiente/${proyectoAbierto}">
+      ${campo("nombre", "Nombre (por ejemplo: Cocina, Dormitorio principal)")}
+      ${campo("codigo_ubicacion", "Código o ubicación en el plano (opcional)", "", "")}
+      <button class="principal">Agregar ambiente</button></form>
+    ${tabla(["Ambiente", "Código", "Muebles"], ambientes.map((a) =>
+      `<tr><td>${esc(a.nombre)}</td><td>${esc(a.codigo_ubicacion)}</td><td>${a.muebles}</td></tr>`),
+      "Todavía no cargaste ambientes. Sirven para distinguir dos muebles iguales en lugares distintos.")}</details>`;
+}
+
+function selectorAmbiente(i, ambientes) {
+  const sugeridos = i.ambientes_sugeridos.length
+    ? ` <span class="suave">El plano menciona: ${esc(i.ambientes_sugeridos.join(", "))} (es una pista, confirmalo)</span>` : "";
+  if (!ambientes.length) return `<p class="suave">Sin ambiente: cargá los ambientes del proyecto para asignarlo.${sugeridos}</p>`;
+  const opciones = ambientes.map((a) => `<option value="${a.id}"${a.id === i.ambiente_id ? " selected" : ""}>${esc(a.nombre)}</option>`).join("");
+  return `<p class="linea"><label>Ambiente <select data-ambiente-instancia="${i.id}">
+    <option value="">Sin asignar</option>${opciones}</select></label>${sugeridos}</p>`;
+}
+
+const EVENTOS = {
+  proyecto_creado: "Proyecto creado", proyecto_estado: "Cambio de estado del proyecto",
+  documento_subido: "Plano subido", documento_nueva_version: "Versión nueva de un plano",
+  documento_superado: "Plano reemplazado por una versión nueva", perfil_guardado: "Perfil constructivo guardado",
+  ambiente_creado: "Ambiente agregado", instancia_ambiente: "Ambiente de un mueble",
+  instancia_fusionada: "Dos muebles fusionados en uno", coincidencia_rechazada: "No eran el mismo mueble",
+  instancia_descartada: "Mueble descartado", despiece_generado: "Despiece generado",
+};
+
+function vistaHistorial(eventos) {
+  const detalle = (o) => Object.entries(o).filter(([, v]) => typeof v !== "object" || v === null)
+    .map(([k, v]) => `${esc(k)}: ${esc(v ?? "—")}`).join(", ");
+  return `<details><summary class="boton">Historial de cambios (${eventos.length})</summary>
+    ${tabla(["Fecha", "Qué pasó", "Antes", "Después"], eventos.map((e) => `<tr>
+      <td>${esc(e.creado.replace("T", " "))}</td><td>${esc(EVENTOS[e.tipo] || e.tipo)} <span class="suave">${esc(e.entidad)} ${e.entidad_id ?? ""}</span></td>
+      <td class="suave">${detalle(e.antes)}</td><td class="suave">${detalle(e.despues)}</td></tr>`), "Sin cambios registrados.")}
+    <p class="suave">El historial no se puede modificar ni borrar.</p></details>`;
+}
+
 function vistaDespieceInstancia(i) {
   const v = i.versiones[0], d = JSON.parse(v.despiece_json);
   return `<p class="suave">Versión ${v.version} · generado ${dia(v.creado.slice(0, 10))}${i.versiones.length > 1 ? ` · hay ${i.versiones.length} versiones anteriores, ninguna se borró` : ""}</p>` +
@@ -65,13 +106,14 @@ function vistaDespieceInstancia(i) {
     (d.avisos.length ? `<p class="aviso">${d.avisos.map(esc).join("<br>")}</p>` : "");
 }
 
-function vistaInstancias(instancias) {
+function vistaInstancias(instancias, ambientes) {
   if (!instancias.length) return `<p class="suave">Todavía no hay muebles reconocidos en este proyecto: subí un plano y apretá Procesar.</p>`;
   return `<h2>Muebles detectados</h2>` + instancias.map((i) => {
     const activa = i.estado !== "fusionada" && i.estado !== "descartada";
     return `<section class="panel relleno">
       <p class="linea"><strong>${esc(i.nombre || "Mueble sin nombre")}</strong>
         <span class="etiqueta ${i.estado === "confirmada" ? "leido" : "supuesto"}">${esc(i.estado)}</span></p>
+      ${activa ? selectorAmbiente(i, ambientes) : ""}
       ${i.candidatos.length ? `<div class="aviso"><strong>¿Es el mismo mueble que...?</strong>
         <ul>${i.candidatos.map((c) => `<li>${esc(c.otra.nombre || "otro mueble detectado")}
           <span class="suave">(puntaje ${c.puntaje}: ${esc(c.razones.join(", "))})</span>
@@ -86,9 +128,9 @@ function vistaInstancias(instancias) {
 
 function vistaProyecto() {
   const p = proyectos.find((x) => x.id === proyectoAbierto);
-  const { documentos, instancias, perfil } = proyectoDatos;
+  const { documentos, instancias, perfil, ambientes, eventos } = proyectoDatos;
   return `<p class="linea">${boton("volverproyectos", 1, "Volver a proyectos")}<span>${esc(p ? p.nombre : "")}</span></p>
-    ${vistaDocumentos(documentos)}${vistaPerfil(perfil)}${vistaInstancias(instancias)}`;
+    ${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaPerfil(perfil)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
 }
 
 document.addEventListener("click", async (e) => {
@@ -131,6 +173,11 @@ document.addEventListener("submit", async (e) => {
   const envio = Object.fromEntries(new FormData(e.target));
   try {
     if (ruta === "nuevo-proyecto") { await api("incremental/proyectos", envio); return cargarProyectos(); }
+    if (ruta.startsWith("ambiente/")) {
+      await api(`incremental/proyectos/${ruta.split("/")[1]}/ambientes`, envio);
+      await cargarProyectoDatos();
+      return avisar("Ambiente agregado.", "ok");
+    }
     if (ruta.startsWith("perfil/")) {
       await api(`incremental/proyectos/${ruta.split("/")[1]}/perfil`, envio);
       await cargarProyectoDatos();
@@ -140,6 +187,14 @@ document.addEventListener("submit", async (e) => {
 });
 
 document.addEventListener("change", async (e) => {
+  const instancia = e.target.dataset?.ambienteInstancia;
+  if (instancia) {
+    try {
+      await api(`incremental/instancias/${instancia}/ambiente`, { ambiente_id: e.target.value });
+      await cargarProyectoDatos();
+      return avisar("Ambiente asignado.", "ok");
+    } catch (x) { await cargarProyectoDatos(); return avisar(x.message); }
+  }
   if (e.target.id !== "pdf-proyecto") return;
   const archivo = e.target.files[0];
   if (!archivo) return;
