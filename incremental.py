@@ -13,9 +13,10 @@ import json
 import uuid
 from datetime import date, datetime
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request, send_file
 
 import catalogo
+import cortes
 import desarme
 import geometria
 import normalizador
@@ -27,6 +28,8 @@ from muebleia.pdf.transformacion import Transformacion
 from muebleia.recognition import asociar, identidad
 from muebleia.recognition import vistas as reconocer_vistas
 from muebleia.editor import modelo as editor
+from muebleia.exports import orden as orden_fab
+from muebleia.exports import pdf as orden_pdf
 from muebleia.modelo3d import ensamble
 from muebleia.recipes import estados as estados_receta
 from muebleia.recipes import receta as recetas_fab
@@ -959,7 +962,16 @@ def exportar_receta(receta_version_id):
             "orden_de_fabricacion": r["estado"] == "liberada",
             "aviso": "" if r["estado"] == "liberada" else
             "NO ES UNA ORDEN DE FABRICACIÓN: la receta no está liberada.",
-            "aprobacion": aprobacion[0] if aprobacion else None, "hash": r["hash_receta"], "receta": r["receta"]}
+            "aprobacion": aprobacion[0] if aprobacion else None, "hash": r["hash_receta"],
+            "receta_version_id": r["id"], "creado": r["creado"], "receta": r["receta"]}
+
+
+def orden_de_receta(receta_version_id, parametros):
+    """Documento de orden de fabricación y plan de corte (§17, §18), armado solo desde el snapshot guardado.
+    Pantalla, Excel, PDF y JSON salen de este mismo documento."""
+    exp = exportar_receta(receta_version_id)
+    kerf, margen, sobrante = parametros
+    return orden_fab.documento(exp, cortes.de_receta(exp["receta"], kerf, margen, sobrante))
 
 
 def presupuestar_receta(receta_version_id, presupuesto_id, horas="0", elegidos=None):
@@ -1874,6 +1886,28 @@ def liberar_receta_ruta(receta_version_id):
 @rutas.get("/recetas/<int:receta_version_id>/exportar")
 def exportar_receta_ruta(receta_version_id):
     return jsonify(exportar_receta(receta_version_id))
+
+
+@rutas.get("/recetas/<int:receta_version_id>/orden")
+def orden_ruta(receta_version_id):
+    return jsonify(orden_de_receta(receta_version_id, cortes.parametros(request.args)))
+
+
+@rutas.get("/recetas/<int:receta_version_id>/orden.<formato>")
+def orden_archivo(receta_version_id, formato):
+    import exportar
+    if formato not in ("xlsx", "pdf", "json"):
+        raise Error("Formato no válido: xlsx, pdf o json.")
+    doc = orden_de_receta(receta_version_id, cortes.parametros(request.args))
+    nombre = orden_fab.nombre_archivo(doc, formato)
+    if formato == "xlsx":
+        return send_file(exportar.libro_orden(doc), as_attachment=True, download_name=nombre)
+    if formato == "pdf":
+        return Response(orden_pdf.documento_pdf(doc), mimetype="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+    salida = {**exportar_receta(receta_version_id), "orden": doc}
+    return Response(json.dumps(salida, ensure_ascii=False, indent=2), mimetype="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
 @rutas.post("/recetas/<int:receta_version_id>/presupuestar")

@@ -40,6 +40,7 @@ function vistaProyectos() {
     if (!cargandoProyectos) { cargandoProyectos = true; cargarProyectos().finally(() => { cargandoProyectos = false; }); }
     return "<p>Cargando…</p>";
   }
+  if (proyectoAbierto && ordenAbierta) return vistaOrden();
   if (proyectoAbierto && editorAbierto) return vistaEditor();
   if (proyectoAbierto) return proyectoDatos ? vistaProyecto() : "<p>Cargando…</p>";
   return `<form data-incrruta="nuevo-proyecto">${campo("nombre", "Nombre del proyecto u obra")}<button class="principal">Crear proyecto</button></form>` +
@@ -278,7 +279,7 @@ function vistaRevisiones(i) {
     ${tabla(["Revisión", "Estado", "Por qué se creó", "Fecha", ""], i.versiones.map((v) => `<tr>
       <td>${v.version}</td><td>${etiquetaReceta(v.estado)}${v.estado_motivo ? `<br><span class="suave">${esc(v.estado_motivo)}</span>` : ""}</td>
       <td class="suave">${esc(v.motivo)}</td><td>${dia(v.creado.slice(0, 10))}</td>
-      <td>${v.hash_receta ? `${boton("verreceta", v.id, recetasAbiertas[v.id] ? "Ocultar" : "Ver receta")} ${boton("exportarreceta", v.id, "Exportar JSON")}` : `<span class="suave">anterior a las recetas completas: recalculá</span>`}</td></tr>`), "")}
+      <td>${v.hash_receta ? `${boton("verreceta", v.id, recetasAbiertas[v.id] ? "Ocultar" : "Ver receta")} ${boton("abrirorden", v.id, "Orden y plan de corte")} ${boton("exportarreceta", v.id, "Exportar JSON")}` : `<span class="suave">anterior a las recetas completas: recalculá</span>`}</td></tr>`), "")}
     ${i.versiones.filter((v) => recetasAbiertas[v.id]).map((v) => vistaRecetaFab(recetasAbiertas[v.id], i)).join("")}</details>`;
 }
 
@@ -367,7 +368,7 @@ document.addEventListener("click", async (e) => {
   const d = e.target.closest("button")?.dataset;
   if (!d) return;
   if (d.abrirproyecto) { proyectoAbierto = Number(d.abrirproyecto); proyectoDatos = null; avisar(""); dibujar(); return cargarProyectoDatos(); }
-  if (d.volverproyectos) { proyectoAbierto = proyectoDatos = editorAbierto = editorDatos = null; avisar(""); return dibujar(); }
+  if (d.volverproyectos) { proyectoAbierto = proyectoDatos = editorAbierto = editorDatos = ordenAbierta = null; avisar(""); return dibujar(); }
   if (d.procesardoc) {
     avisar("Leyendo el plano…", "ok");
     try {

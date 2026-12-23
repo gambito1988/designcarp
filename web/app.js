@@ -1,7 +1,7 @@
 "use strict";
 const SECCIONES = ["Inicio", "Planos", "Proyectos", "Presupuestos", "Clientes", "Materiales", "Recetas", "Configuración"];
 let datos, seccion = "Inicio", abierto = null, hoja = false;
-let cortes = null, ajusteCorte = { kerf: "4", margen: "10" };
+let cortes = null, ajusteCorte = { kerf: "4", margen: "10", sobrante: "100" };
 let analisis = null, visor = null, trabajo = { presupuesto: "", receta: "", valores: {}, activo: "ancho", sumar: false, zoom: 100 };
 let receta = null, linea = null, material = null, nuevo = null, editando = null;
 
@@ -344,7 +344,7 @@ function dibujoPlaca(g, placa, n) {
     return `<g><rect x="${x.x}" y="${x.y}" width="${x.w}" height="${x.h}"/><text x="${x.x + x.w / 2}" y="${x.y + x.h / 2}" font-size="${t}">${i + 1}</text></g>`;
   }).join("");
   return `<figure class="placa"><figcaption>Placa ${n} · aprovechamiento ${String(placa.uso).replace(".", ",")} %</figcaption>
-    <svg viewBox="0 0 ${g.largo} ${g.ancho}" role="img" aria-label="Distribución de la placa ${n}"><rect class="fondo" width="${g.largo}" height="${g.ancho}"/>${filasPieza}</svg>
+    <svg viewBox="0 0 ${g.largo} ${g.ancho}" role="img" aria-label="Distribución de la placa ${n}"><rect class="fondo" width="${g.largo}" height="${g.ancho}"/>${(placa.sobrantes || []).filter((s) => s.reutilizable).map((s) => `<rect class="sobrante" x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}"><title>Sobrante ${s.w} × ${s.h} mm</title></rect>`).join("")}${filasPieza}</svg>
     <table><thead><tr><th>N.º</th><th>Pieza</th><th>Mueble</th><th>Medida (horizontal × vertical)</th></tr></thead><tbody>${placa.piezas.map((x, i) =>
       `<tr><td>${i + 1}</td><td>${esc(x.nombre)}${x.girada ? " (girada)" : ""}</td><td>${esc(x.mueble)}</td><td>${x.w} × ${x.h}</td></tr>`).join("")}</tbody></table></figure>`;
 }
@@ -354,6 +354,8 @@ function vistaCortes() {
     const n = g.placas.length, pres = g.presupuestado;
     return `<section><h2>${esc(g.material)} · ${g.largo} × ${g.ancho} mm · ${n} placa${n === 1 ? "" : "s"}${g.veta ? " · con veta" : ""}</h2>
       <p class="${n > Math.ceil(pres - 0.0005) ? "aviso error" : "suave"}">Presupuestado: ${dec(Math.round(pres * 1000), 3)} placas. Para cortar hacen falta ${n} enteras.</p>
+      ${g.metricas ? `<p>Aprovechamiento ${dec(Math.round(g.metricas.aprovechamiento * 10), 1)} % · desperdicio ${dec(Math.round(g.metricas.desperdicio * 10), 1)} % · ${g.metricas.sobrantes} sobrantes reutilizables (${dec(Math.round(g.metricas.m2_sobrantes * 1000), 3)} m²) · ${g.metricas.cortes} cortes (${dec(Math.round(g.metricas.metros_corte * 100), 2)} m)</p>` : ""}
+      ${g.errores && g.errores.length ? `<p class="aviso error">El plan no pasó los controles: ${g.errores.map(esc).join("; ")}</p>` : ""}
       ${g.fuera.length ? `<p class="aviso error">No entran en la placa: ${g.fuera.map((x) => `${esc(x.mueble)} / ${esc(x.nombre)} ${x.l} × ${x.a}`).join("; ")}</p>` : ""}
       ${g.placas.map((p, i) => dibujoPlaca(g, p, i + 1)).join("")}</section>`;
   }).join("");
@@ -362,8 +364,8 @@ function vistaCortes() {
   const cobro = pres.estado !== "borrador" ? "" : `<p class="no-imprimir linea">${boton("enteras", "poner", hay ? "Actualizar cobro de placas enteras" : "Cobrar placas enteras en el presupuesto")}${hay ? boton("enteras", "quitar", "Volver a cobrar fracciones") : ""}</p>
     <p class="suave no-imprimir">${hay ? "El presupuesto ya cobra placas enteras. Si cambiás un mueble, el ajuste se quita y hay que aplicarlo de nuevo." : "El presupuesto cobra hoy fracciones de placa."}</p>`;
   return `<p class="no-imprimir linea">${boton("cerrarcortes", 1, "Volver al presupuesto")}<button class="principal" data-imprimir="1">Imprimir o guardar PDF</button></p>
-    <form id="formcorte" class="no-imprimir">${campo("kerf", "Corte de sierra (mm)", ajusteCorte.kerf)}${campo("margen", "Margen de placa (mm)", ajusteCorte.margen)}<button class="principal">Recalcular</button></form>
-    <p class="suave">Distribución orientativa con cortes de lado a lado. Con veta, el largo de cada pieza va a lo largo de la placa. Las medidas no descuentan el espesor del tapacanto.</p>
+    <form id="formcorte" class="no-imprimir">${campo("kerf", "Corte de sierra (mm)", ajusteCorte.kerf)}${campo("margen", "Margen de placa (mm)", ajusteCorte.margen)}${campo("sobrante", "Sobrante reutilizable desde (mm por lado)", ajusteCorte.sobrante)}<button class="principal">Recalcular</button></form>
+    <p class="suave">Distribución orientativa con cortes de lado a lado. Con veta, el largo de cada pieza va a lo largo de la placa. Las medidas no descuentan el espesor del tapacanto. En punteado, los sobrantes reutilizables. No es un programa CNC.</p>
     ${cortes.perdidos.length ? `<p class="aviso error">Materiales que ya no existen (esas piezas quedaron afuera): ${esc(cortes.perdidos.join(", "))}</p>` : ""}
     ${cobro}
     ${grupos || "<p>Este presupuesto no tiene muebles con piezas de placa.</p>"}`;

@@ -24,6 +24,8 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | 7 | `m007_revisiones_receta` | Agrega a `recetas_versiones` la receta completa (`receta_json`, `hash_receta`), el motivo y la fecha del último cambio de estado; pasa los estados viejos a `borrador`; triggers de estado válido, de lo calculado inmutable, sin borrado y de liberada → solo reemplazada. Crea `aprobaciones` (solo se agregan filas). Agrega `muebles.receta_version_id` y `presupuestos.duplicado_de`. |
 | 8 | `m008_correcciones` | Crea `correcciones` (decisiones de una persona sobre un campo del modelo de un mueble: corrección, confirmación o retiro), sin modificaciones ni borrado; `receta_version_id` se completa una sola vez. |
 
+La Fase 9 (orden de fabricación y plan de corte) tampoco cambia el esquema: el documento se arma desde `recetas_versiones.receta_json` cada vez que se pide.
+
 La Fase 8 (vista 3D) no cambia el esquema: el modelo 3D se calcula desde la receta y la lectura cada vez.
 
 ## Tablas

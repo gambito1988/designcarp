@@ -87,6 +87,21 @@ la rueda para acercar y elegí desde dónde mirarlo. "Explotar" separa los compo
 algunos (por ejemplo, las puertas para ver el interior). Hacé clic en una pieza para verla en el panel. Un
 aviso confirma que 2D, 3D y despiece coinciden, o lista lo que no coincide.
 
+## Orden de fabricación y plan de corte (Proyectos)
+
+En cada revisión de receta, "Orden y plan de corte" muestra la orden completa:
+- piezas, placas, cantos, herrajes y mecanizados;
+- bloqueos y advertencias;
+- el plan de corte con aprovechamiento, desperdicio, sobrantes reutilizables y cortes;
+- el dibujo de cada placa, y el armado.
+
+Se puede cambiar el corte de sierra, el margen y desde qué medida un retazo cuenta como sobrante. "Descargar
+PDF", "Descargar Excel" y "Descargar JSON" bajan exactamente lo mismo que se ve: las cuatro salidas muestran
+la misma huella. Todo sale de la receta guardada, así que cambiar el catálogo después no cambia una orden ya
+emitida. Si la receta no está liberada, las cuatro salidas dicen "NO ES UNA ORDEN DE FABRICACIÓN".
+
+El plano de cortes del presupuesto también muestra estas métricas y los sobrantes.
+
 ## Incluido
 
 Recetas de muebles con fórmulas y despiece, mano de obra por hora, ganancia e IVA por presupuesto,
@@ -95,7 +110,7 @@ presupuesto aprobado bloqueado (se duplica para cambiarlo), vista para imprimir 
 
 ## Pendiente
 
-Desarme de vistas sin interior (cocinas, baños), optimización de corte, editar o borrar clientes,
+Desarme de vistas sin interior (cocinas, baños), editar o borrar clientes,
 copia de seguridad fuera del disco.
 
 La vista del cliente no es una factura. Confirmar con un contador los datos legales y el IVA.

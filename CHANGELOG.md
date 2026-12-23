@@ -1,6 +1,33 @@
 # CHANGELOG
 
-## [Sin publicar] — rama `muebleia/fase-8`
+## [Sin publicar] — rama `muebleia/fase-9`
+
+### Fase 9 — Orden de fabricación, plan de corte y exportaciones
+- **Optimizador de cortes** (`cortes.py`, se conserva el algoritmo: las distribuciones son idénticas a las de
+  antes). Le suma:
+  - si cada pieza se puede girar (veta por pieza);
+  - métricas: placas, aprovechamiento, desperdicio, sobrantes reutilizables, cantidad y metros de corte, y la
+    estrategia elegida;
+  - controles del plan: ninguna pieza fuera de la placa útil, ninguna superpuesta ni a menos de un corte de
+    sierra, ninguna girada con veta, todas contadas una vez.
+
+  El tiempo de corte no se estima: faltan datos de la máquina. No es un programa CNC.
+- **Orden de fabricación de una revisión** (Proyectos › "Orden y plan de corte"):
+  - piezas, placas, cantos, herrajes, mecanizados, bloqueos y advertencias, armado y controles;
+  - plan de corte con el dibujo de cada placa y los sobrantes.
+
+  Sale solo de la receta guardada.
+- **PDF, Excel y JSON** desde el mismo documento que la pantalla, con la misma huella (sha256). El PDF se
+  genera sin dependencias nuevas. Si la receta no está liberada, las cuatro salidas lo dicen.
+- **Plano de cortes del presupuesto:** métricas, sobrantes en punteado, sobrante mínimo configurable y hoja
+  "Placas" en el Excel.
+- **API nueva:** `GET /api/incremental/recetas/<id>/orden` y `.../orden.pdf|xlsx|json`, con `kerf`, `margen` y
+  `sobrante`.
+- **Sin migración nueva.**
+- **Capturas** en `docs/capturas/fase9-orden.png`, `fase9-placas.png` y `fase9-presupuesto.png`.
+- **Pruebas:** 15 nuevas. El script viejo `test_recetas.py` ahora espera la hoja "Placas".
+
+## Fase 8 — rama `muebleia/fase-8`
 
 ### Fase 8 — Vista 3D
 - **Vista 3D** en el editor (pestaña "3D"): el mueble armado con las piezas del despiece.

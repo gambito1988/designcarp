@@ -149,3 +149,15 @@ tr.cambiado td { background: #fff6d6; }
 .visor3d { width: 100%; height: 480px; display: block; background: #f7f9fa; border: 1px solid #e3e7ea; border-radius: 6px; touch-action: none; cursor: grab; }
 .herramientas input[type=range] { width: 140px; min-height: 0; }
 .muestra { display: inline-block; width: 12px; height: 12px; border: 1px solid #52606b; vertical-align: middle; }
+
+/* Orden de fabricación y plan de corte (Fase 9) */
+.orden h2 { margin-top: 4px; }
+.orden h3 { margin: 22px 0 6px; }
+.cabecera-orden { min-width: 0; }
+.cabecera-orden th { text-align: left; width: 190px; font-weight: 600; vertical-align: top; }
+.tabla-orden { overflow-x: auto; }
+.tabla-orden table { min-width: 0; font-size: 0.9em; }
+.tabla-orden td.num, .tabla-orden th.num { text-align: right; white-space: nowrap; }
+.tabla-orden tr.bloqueo td { color: #a40000; }
+.placas-orden { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+.placa svg .sobrante { fill: #f3f3f3; stroke: #777; stroke-width: 3; stroke-dasharray: 18 10; }

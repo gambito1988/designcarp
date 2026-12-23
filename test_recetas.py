@@ -149,7 +149,7 @@ for p in lista:
     r = c.get(f"/api/presupuestos/{p['id']}/excel", **H)
     assert r.status_code == 200 and r.data[:2] == b"PK"
     from openpyxl import load_workbook
-    assert load_workbook(io.BytesIO(r.data)).sheetnames == ["Resumen interno", "Renglones", "Despiece", "Cortes"]
+    assert load_workbook(io.BytesIO(r.data)).sheetnames == ["Resumen interno", "Renglones", "Despiece", "Cortes", "Placas"]
 assert c.get(f"/api/presupuestos/{lista[0]['id']}/cortes?kerf=99", **H).status_code == 400
 import precios_ejemplo, biblioteca as bib
 assert set(precios_ejemplo.PRECIOS) == set(bib.MATERIALES)

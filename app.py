@@ -310,11 +310,7 @@ def duplicar(pid):
 
 
 def plano_de_cortes(p):
-    kerf = numero(request.args.get("kerf") or "4", 1, cero=True) / 10
-    margen = numero(request.args.get("margen") or "10", 1, cero=True) / 10
-    if kerf > 20 or margen > 100:
-        raise Error("El corte de sierra va hasta 20 mm y el margen hasta 100 mm.")
-    return cortes.del_presupuesto(p["muebles"], p["items"], kerf, margen)
+    return cortes.del_presupuesto(p["muebles"], p["items"], *cortes.parametros(request.args))
 
 
 @app.get("/api/presupuestos/<int:pid>/cortes")
@@ -329,11 +325,8 @@ def placas_enteras(pid):
         cortes.quitar_ajuste(pid)
         return guardar({})
     p = detalle(pid)
-    medidas = {k: str(cuerpo().get(k) or v) for k, v in (("kerf", "4"), ("margen", "10"))}
-    kerf, margen = (numero(medidas[k], 1, cero=True) / 10 for k in ("kerf", "margen"))
-    if kerf > 20 or margen > 100:
-        raise Error("El corte de sierra va hasta 20 mm y el margen hasta 100 mm.")
-    return guardar({"agregados": cortes.cobrar_enteras(pid, cortes.del_presupuesto(p["muebles"], p["items"], kerf, margen), p["items"])})
+    return guardar({"agregados": cortes.cobrar_enteras(
+        pid, cortes.del_presupuesto(p["muebles"], p["items"], *cortes.parametros(cuerpo())), p["items"])})
 
 
 @app.get("/api/presupuestos/<int:pid>/excel")

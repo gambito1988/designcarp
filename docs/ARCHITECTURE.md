@@ -407,3 +407,46 @@ En la vista previa de una corrección se ve el 3D resultante antes de aplicar.
 - No hay texturas, veta ni cantos dibujados.
 - El 3D no se edita: las correcciones se hacen en números.
 - Exportar a Excel o PDF queda para la Fase 9.
+
+### D14. Orden de fabricación, plan de corte y exportaciones (Fase 9)
+**Optimizador** (`cortes.py`): se conserva la heurística guillotina existente (§17). Se comprobó con 300 casos
+al azar que la distribución es idéntica a la anterior. Agrega:
+- "gira" por pieza: con veta no se gira, y el largo de la pieza va a lo largo de la placa;
+- los cortes de cada placa (sentido y largo);
+- los retazos que quedan: son reutilizables si sus dos lados llegan al sobrante mínimo, un parámetro de
+  pantalla de 100 mm por defecto;
+- `metricas()` y `validar()`.
+
+`validar()` comprueba que ninguna pieza quede fuera de la placa útil, que ninguna se superponga ni quede a menos
+de un kerf de otra, que ninguna esté girada si no se podía girar, y que cada pieza esté contada una vez. El
+tiempo de corte no se estima porque faltan datos de la máquina. Defectos, disponibilidad y prioridad de placas
+no están modelados.
+
+**Plan desde el snapshot** (`cortes.de_receta`): usa solo la receta guardada (placa, medida, veta y cantidad de
+cada pieza). Cada unidad lleva su código. Cambiar el catálogo después no cambia una orden ya emitida. Una pieza
+sin placa o sin medida de placa no se planifica: queda como BLOCKER del plan.
+
+**Documento único** (`muebleia/exports/orden.py`, función pura): arma, a partir de `exportar_receta` más el
+plan:
+- la cabecera: mueble, revisión, fecha, estado, aprobación, origen, medidas, reglas, huella de la receta y
+  parámetros;
+- once tablas: piezas, placas, cantos, herrajes, mecanizados, advertencias, armado, controles, plan,
+  piezas por placa y sobrantes;
+- las placas a dibujar.
+
+Cada celda guarda su valor y su texto, formateado una sola vez con `texto()`. La huella es el sha256 del
+contenido.
+
+Las salidas son cuatro vistas del mismo documento:
+- **Pantalla** (`web/orden.js`): dibuja los textos.
+- **Excel** (`exportar.libro_orden`): guarda los valores con formato numérico.
+- **PDF** (`muebleia/exports/pdf.py`): escritor propio de PDF 1.4 con Helvetica WinAnsi, sin dependencias.
+- **JSON:** la exportación de la receta más el documento.
+
+Las cuatro muestran la huella. Las pruebas releen el Excel (openpyxl) y el PDF (pdfplumber) y los comparan con
+el documento. Una receta no liberada lleva el aviso "NO ES UNA ORDEN DE FABRICACIÓN" en las cuatro.
+
+**Límites:**
+- La heurística no garantiza el óptimo.
+- Las medidas no descuentan el espesor del tapacanto (como antes).
+- El presupuesto sigue con su vista para imprimir. El PDF propio es el de la orden de fabricación.
