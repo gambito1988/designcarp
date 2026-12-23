@@ -69,6 +69,9 @@ function vistaLienzo(d) {
 }
 
 function vistaEsquema(d) {
+  const botones = `<div class="linea herramientas">${[["frente", "Frente"], ["planta", "Planta"], ["lateral", "Lateral"], ["3d", "3D"]].map(([k, t]) => `<button type="button" class="chico ${editorVista === k ? "activo" : ""}" data-editorvista="${k}">${t}</button>`).join("")}
+      ${editorPrevia ? `<span class="etiqueta supuesto">Vista previa: todavía no se guardó</span>` : ""}</div>`;
+  if (editorVista === "3d") return botones + vistaModelo3d(editorPrevia ? editorPrevia.modelo3d : d.modelo3d);
   const esquema = editorPrevia ? editorPrevia.esquema : d.esquema, v = esquema[editorVista];
   const m = Math.max(v.ancho, v.alto, 1) * 0.12, fs = Math.max(v.ancho, v.alto, 1) / 32;
   // un elemento se resalta si es la pieza elegida; si se eligió una cota (sin piezas), el que tiene esa medida
@@ -85,8 +88,7 @@ function vistaEsquema(d) {
     const x = c.en + m * 0.4;
     return `<g class="cota${activa}"><line x1="${x}" y1="${c.desde}" x2="${x}" y2="${c.hasta}"/><text x="${x + fs * 0.3}" y="${(c.desde + c.hasta) / 2}" font-size="${fs}">${c.valor ?? "?"}</text></g>`;
   }).join("");
-  return `<div class="linea herramientas">${["frente", "planta", "lateral"].map((k) => `<button type="button" class="chico ${editorVista === k ? "activo" : ""}" data-editorvista="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join("")}
-      ${editorPrevia ? `<span class="etiqueta supuesto">Vista previa: todavía no se guardó</span>` : ""}</div>
+  return `${botones}
     <svg class="esquema" viewBox="${-m} ${-m} ${v.ancho + 2 * m} ${v.alto + 2 * m}">${rects}${cotas}</svg>
     <p class="suave">${esc(esquema.aviso)}</p>`;
 }

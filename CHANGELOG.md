@@ -1,6 +1,23 @@
 # CHANGELOG
 
-## [Sin publicar] — rama `muebleia/fase-7`
+## [Sin publicar] — rama `muebleia/fase-8`
+
+### Fase 8 — Vista 3D
+- **Vista 3D** en el editor (pestaña "3D"): el mueble armado con las piezas del despiece.
+  - Se gira arrastrando, se acerca con la rueda y hay cámaras de frente, de costado y desde arriba.
+  - "Explotar" separa los componentes, que también se pueden ocultar.
+  - Colores por material; las piezas en posición aproximada se ven más claras.
+  - Un clic en una pieza la elige, como en el 2D.
+- **Coherencia 2D/3D/despiece:** cada vez se comprueban la cantidad y las medidas de cada pieza, la caja de
+  cada módulo contra el esquema de frente, el zócalo y la profundidad. Si algo no coincide, se lista.
+- **La vista previa de una corrección** muestra también el 3D resultante.
+- **Prueba de concepto** en `docs/POC_3D.md`: WebGL propio, sin dependencias nuevas (1000 piezas entre 7 y
+  23 ms por cuadro con WebGL por software).
+- **Sin migración nueva.**
+- **Capturas** en `docs/capturas/fase8-3d.png` y `docs/capturas/fase8-explotado.png`.
+- **Pruebas:** 12 nuevas.
+
+## Fase 7 — rama `muebleia/fase-7`
 
 ### Fase 7 — Editor 2D
 - **Editor 2D** (Proyectos › "Abrir en el editor 2D"):

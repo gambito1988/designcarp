@@ -18,7 +18,7 @@
 | 5 Reglas/catálogos | `ConstructionRuleSet` versionado; catálogos de herrajes y de cantos; valores fijos pasan a "sin confirmar" | `muebleia/rules`, `catalogo.py`, `desarme.py`, `migraciones/m006_*` | cambiar espesor o herraje recalcula y registra la versión de reglas | ✅ |
 | 6 Recetas | revisiones DRAFT→RELEASED; bloqueos; aprobaciones; snapshot inmutable; presupuesto vinculado a una revisión | `muebleia/recipes`, `incremental.py`, `app.py`, `migraciones/m007_*` | no se libera una receta con BLOCKER | ✅ |
 | 7 Editor 2D | capas de evidencia, árbol del proyecto, corrección con vista previa | `muebleia/editor`, `incremental.py`, `web/editor.js`, `migraciones/m008_*` | una corrección recalcula y conserva de dónde salió el dato | ✅ |
-| 8 3D | prueba de concepto antes de elegir una dependencia | `web/` | 2D, 3D y despiece coinciden | pendiente |
+| 8 3D | prueba de concepto antes de elegir una dependencia (WebGL propio, ver `docs/POC_3D.md`) | `muebleia/modelo3d`, `incremental.py`, `web/modelo3d.js` | 2D, 3D y despiece coinciden | ✅ |
 | 9 Cortes/exportación | métricas, sobrantes, JSON y PDF desde el snapshot | `cortes.py`, `exportar.py` | pantalla, Excel, PDF y JSON coinciden | pendiente |
 | 10 Asistente IA | acciones estructuradas con confirmación; proveedor que se puede desactivar | `muebleia/ai` | no cambia nada aprobado sin confirmación | pendiente |
 

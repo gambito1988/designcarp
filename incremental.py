@@ -27,6 +27,7 @@ from muebleia.pdf.transformacion import Transformacion
 from muebleia.recognition import asociar, identidad
 from muebleia.recognition import vistas as reconocer_vistas
 from muebleia.editor import modelo as editor
+from muebleia.modelo3d import ensamble
 from muebleia.recipes import estados as estados_receta
 from muebleia.recipes import receta as recetas_fab
 from muebleia.rules import catalogo as fichas
@@ -672,6 +673,14 @@ def _receta_previa(instancia, ultima, vig, resultado, validacion, lectura, proce
     return _receta(instancia, version, vig, resultado, validacion, lectura, procedencia)
 
 
+def _modelo3d(lectura, receta, esquema):
+    """Sólidos 3D de la receta y lo que no coincide entre despiece, 3D y 2D (Fase 8)."""
+    if not receta or not receta.get("piezas"):
+        return None
+    m = ensamble.ensamblar(lectura, receta)
+    return {**m, "coherencia": ensamble.verificar(m, receta, esquema, lectura)}
+
+
 def vista_previa(instancia_id, cambios):
     """Lo que pasaría con el despiece si se corrigen esos valores. No guarda nada."""
     instancia, ultima, despiece, plano, ajustes = _estado_editor(instancia_id)
@@ -685,7 +694,8 @@ def vista_previa(instancia_id, cambios):
             "bloqueos": [v for v in validacion if v["nivel"] == "BLOCKER"],
             "nuevos_bloqueos": [v for v in validacion if v["nivel"] == "BLOCKER" and v["clave"] in
                                 ("correccion", "coherencia")],
-            "esquema": editor.esquema(lectura, receta["piezas"]), "avisos": resultado["avisos"]}
+            "esquema": (esq := editor.esquema(lectura, receta["piezas"])), "avisos": resultado["avisos"],
+            "modelo3d": _modelo3d(lectura, receta, esq)}
 
 
 def _revision_del_editor(instancia_id, nuevas, motivo, tipo_evento, antes, despues):
@@ -843,7 +853,8 @@ def modelo_editor(instancia_id):
             "piezas": [{k: p[k] for k in ("codigo", "modulo", "nombre", "cantidad", "largo", "ancho", "espesor")}
                        | {"material": (p["material"] or {}).get("nombre"), "formula": p.get("formula", {}),
                           "correcciones": p["evidencia"].get("correcciones", [])} for p in piezas],
-            "esquema": editor.esquema(lectura, piezas), "evidencias": evidencias_de(instancia_id, medidas_plano),
+            "esquema": (esq := editor.esquema(lectura, piezas)), "modelo3d": _modelo3d(lectura, receta, esq),
+            "evidencias": evidencias_de(instancia_id, medidas_plano),
             "historial": [{**c, "texto": (editor.descripcion(plano, c["campo"])[0]
                                           if c["campo"] in procedencia else c["campo"])} for c in historial]}
 

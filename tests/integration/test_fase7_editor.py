@@ -198,3 +198,16 @@ def test_arbol_del_proyecto(cliente, mueble):
     assert m["id"] == iid and m["codigo"] == "M1" and m["estado_receta"] == "borrador"
     caja = m["modulos"][0]["componentes"][0]
     assert caja["componente"] == "Caja" and caja["piezas"][0]["codigo"] == "M1-C1-01"
+
+
+def test_modelo_3d_en_el_editor_y_en_la_vista_previa(cliente, mueble):
+    """Fase 8: el 3D sale de la misma receta que el despiece y coincide con el 2D, también en la vista previa."""
+    pid, iid, _ = mueble
+    m = cliente.get(f"incremental/instancias/{iid}/editor")
+    m3 = m["modelo3d"]
+    assert m3["coherencia"] == [] and len(m3["solidos"]) == sum(p["cantidad"] for p in m["piezas"])
+    assert m3["medidas"] == {"ancho": 1040, "alto": 2000, "profundidad": 600}
+    r = cliente.post(f"incremental/instancias/{iid}/correcciones/vista-previa",
+                     {"cambios": {"modulos.0.ancho": "1000", "modulos.0.puertas.0.ancho": "500",
+                                  "modulos.0.puertas.1.ancho": "500"}})
+    assert r["modelo3d"]["medidas"]["ancho"] == 1000 and r["modelo3d"]["coherencia"] == []

@@ -80,6 +80,13 @@ Para corregir una medida, cambiá el número y apretá "Vista previa": muestra q
 de cerrar. "Aplicar" pide el motivo y crea una revisión nueva. Lo que decía el plano no se pierde, y "Volver
 al plano" deshace la corrección. "Coincide con el plano" marca una medida como revisada.
 
+## Vista 3D (editor)
+
+La pestaña "3D" del editor muestra el mueble armado con las piezas del despiece. Arrastrá para girarlo, usá
+la rueda para acercar y elegí desde dónde mirarlo. "Explotar" separa los componentes y los tildes ocultan
+algunos (por ejemplo, las puertas para ver el interior). Hacé clic en una pieza para verla en el panel. Un
+aviso confirma que 2D, 3D y despiece coinciden, o lista lo que no coincide.
+
 ## Incluido
 
 Recetas de muebles con fórmulas y despiece, mano de obra por hora, ganancia e IVA por presupuesto,
@@ -88,7 +95,7 @@ presupuesto aprobado bloqueado (se duplica para cambiarlo), vista para imprimir 
 
 ## Pendiente
 
-Desarme de vistas sin interior (cocinas, baños), optimización de corte, vista 3D, editar o borrar clientes,
+Desarme de vistas sin interior (cocinas, baños), optimización de corte, editar o borrar clientes,
 copia de seguridad fuera del disco.
 
 La vista del cliente no es una factura. Confirmar con un contador los datos legales y el IVA.

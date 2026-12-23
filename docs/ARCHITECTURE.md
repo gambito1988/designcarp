@@ -366,3 +366,44 @@ Aplicar exige motivo y crea una revisión nueva en una transacción. Si algo fal
 **Límites:**
 - Las cotas se relacionan con los campos por valor (±1 mm) dentro de las vistas del mueble, no por geometría.
 - No hay edición arrastrando sobre el dibujo: se corrigen números.
+
+### D13. Vista 3D derivada de la receta (Fase 8)
+**Motor:** WebGL propio, sin dependencias nuevas. La comparación con Three.js, Babylon.js, CSS 3D y Canvas 2D
+está en `docs/POC_3D.md`.
+
+**Ensamblado** (`muebleia/modelo3d/ensamble.py`, funciones puras): `ensamblar(lectura, receta)` ubica cada
+pieza de la receta como una caja alineada a los ejes, con sus medidas de corte exactas. Ejes:
+- x de izquierda a derecha;
+- y hacia arriba, con 0 en el piso;
+- z de adelante hacia atrás, con 0 en la cara del frente.
+
+Las posiciones salen de las reglas que usó la receta (espesor, fondo, luz, junta, retiro, holguras). No se
+inventa ningún valor nuevo. Cada sólido lleva código, módulo, componente, material y si está en posición
+aproximada. Una pieza que no se sabe ubicar se muestra al costado y se avisa (`sin_ubicar`).
+
+**Coherencia** (`verificar`): se comprueba en cada carga y en cada vista previa:
+- hay tantos sólidos por código como la cantidad del despiece;
+- cada sólido tiene las medidas de corte de su pieza;
+- la caja de cada módulo coincide con el rectángulo del esquema 2D de frente;
+- el módulo apoya sobre el zócalo;
+- la profundidad total es la del modelo.
+
+Si algo no coincide, la vista lo lista. Las pruebas recorren varios muebles de ejemplo y controlan además
+que las piezas no aproximadas no se superpongan.
+
+**Interfaz** (`web/modelo3d.js`, pestaña "3D" del esquema del editor):
+- girar arrastrando y acercar con la rueda;
+- cámaras: en perspectiva, de frente, de costado y desde arriba;
+- explotar por componente;
+- ocultar componentes;
+- colores por material;
+- elegir una pieza con el mouse: se usa el mismo panel de selección del 2D.
+
+En la vista previa de una corrección se ve el 3D resultante antes de aplicar.
+
+**Límites:**
+- Estantes, divisiones, bandejas y cajones van en posición aproximada (más claros), porque el plano no la
+  indica.
+- No hay texturas, veta ni cantos dibujados.
+- El 3D no se edita: las correcciones se hacen en números.
+- Exportar a Excel o PDF queda para la Fase 9.
