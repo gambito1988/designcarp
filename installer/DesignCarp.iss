@@ -4,7 +4,7 @@
 ; Espera que dist\DesignCarp ya exista (generado por PyInstaller).
 
 #define MyAppName "DesignCarp"
-#define MyAppVersion "1.0"
+#define MyAppVersion "2.0"
 #define MyAppPublisher "DesignCarp"
 #define MyAppExeName "DesignCarp.exe"
 
