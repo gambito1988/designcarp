@@ -140,8 +140,10 @@ def aplicar(lectura_plano, correcciones):
                                "texto": f"{texto}: el plano {antes} cuando {hecho}, y ahora {ahora}. "
                                         "Decidí cuál vale (corregí de nuevo, confirmá o retirá la corrección)."})
         if c["tipo"] == "correccion":
-            escribir(lectura, campo, c["valor_nuevo"])
-            procedencia[campo].update(valor=c["valor_nuevo"], fuente="MANUAL", revisado=True)
+            # la base guarda el valor como REAL: un entero vuelve a ser entero (4, no 4.0: cantidades y huellas)
+            v = int(c["valor_nuevo"]) if float(c["valor_nuevo"]) == int(c["valor_nuevo"]) else c["valor_nuevo"]
+            escribir(lectura, campo, v)
+            procedencia[campo].update(valor=v, fuente="MANUAL", revisado=True)
         elif _igual(plano, c["valor_plano"]):
             procedencia[campo]["revisado"] = True
         procedencia[campo]["correccion"] = {k: c[k] for k in ("id", "tipo", "valor_plano", "valor_anterior",

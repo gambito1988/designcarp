@@ -42,6 +42,7 @@ function vistaProyectos() {
   }
   if (proyectoAbierto && ordenAbierta) return vistaOrden();
   if (proyectoAbierto && editorAbierto) return vistaEditor();
+  if (proyectoAbierto && asistenteAbierto) return vistaAsistente();
   if (proyectoAbierto) return proyectoDatos ? vistaProyecto() : "<p>Cargando…</p>";
   return `<form data-incrruta="nuevo-proyecto">${campo("nombre", "Nombre del proyecto u obra")}<button class="principal">Crear proyecto</button></form>` +
     tabla(["Proyecto", "Planos", "Muebles", "Pendientes de revisar", ""], proyectos.map((p) => `<tr>
@@ -175,6 +176,7 @@ const EVENTOS = {
   receta_liberada: "Receta aprobada y liberada para fabricación", receta_presupuestada: "Revisión de receta agregada a un presupuesto",
   correccion_aplicada: "Medida corregida en el editor (revisión nueva)", campos_confirmados: "Medidas revisadas contra el plano",
   correccion_retirada: "Corrección retirada: vuelve a valer el plano",
+  asistente_ejecuto: "Cambio pedido al asistente y confirmado", asistente_fallo: "Un cambio pedido al asistente falló y no se aplicó",
 };
 
 // Estados de una revisión de receta (§9), en palabras del taller.
@@ -359,7 +361,7 @@ function vistaProyecto() {
   const { documentos, instancias, reglas, ambientes, eventos, ocr, hallazgos, arbol } = proyectoDatos;
   const lineaOcr = ocr.disponible ? `OCR: ${esc(ocr.version)} (${esc(ocr.idiomas.join(", "))}), en esta PC.`
     : `OCR no disponible: ${esc(ocr.motivo)}`;
-  return `<p class="linea">${boton("volverproyectos", 1, "Volver a proyectos")}<span>${esc(p ? p.nombre : "")}</span></p>
+  return `<p class="linea">${boton("volverproyectos", 1, "Volver a proyectos")}${boton("abrirasistente", proyectoAbierto, "Asistente")}<span>${esc(p ? p.nombre : "")}</span></p>
     <p class="suave">${lineaOcr}</p>
     ${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaReglas(reglas)}${vistaBandeja(hallazgos)}${vistaArbolProyecto(arbol)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
 }
@@ -368,7 +370,7 @@ document.addEventListener("click", async (e) => {
   const d = e.target.closest("button")?.dataset;
   if (!d) return;
   if (d.abrirproyecto) { proyectoAbierto = Number(d.abrirproyecto); proyectoDatos = null; avisar(""); dibujar(); return cargarProyectoDatos(); }
-  if (d.volverproyectos) { proyectoAbierto = proyectoDatos = editorAbierto = editorDatos = ordenAbierta = null; avisar(""); return dibujar(); }
+  if (d.volverproyectos) { proyectoAbierto = proyectoDatos = editorAbierto = editorDatos = ordenAbierta = asistenteAbierto = null; avisar(""); return dibujar(); }
   if (d.procesardoc) {
     avisar("Leyendo el plano…", "ok");
     try {

@@ -1,6 +1,23 @@
 # CHANGELOG
 
-## [Sin publicar] — rama `muebleia/fase-9`
+## [Sin publicar] — rama `muebleia/fase-10`
+
+### Fase 10 — Asistente
+- **Asistente** en cada proyecto: pedidos en castellano que se convierten en acciones de un catálogo cerrado.
+  - Las consultas se responden enseguida; los cambios muestran su vista previa y esperan confirmación.
+  - Lo liberado o aprobado no se modifica: avisa, pide aceptarlo y crea una revisión nueva en borrador.
+  - Una propuesta vence si el mueble, las reglas o lo aprobado cambiaron desde que se calculó.
+  - No puede borrar, validar ni liberar.
+- **Intérprete local** por defecto, sin internet. **Claude** es opcional, viene desactivado y hay que aceptar qué
+  se envía. El instalador no incluye su paquete.
+- **Migración 9:** `asistente_acciones`, registro que no se modifica ni se borra.
+- **Corregido:** una cantidad corregida en el editor volvía de la base como decimal (4.0) y ahora queda entera.
+- **API nueva:** `/api/asistente/configuracion`, `/api/asistente/proyectos/<id>`, `.../pedir` y
+  `/api/asistente/acciones/<id>/confirmar|descartar`.
+- **Capturas** en `docs/capturas/fase10-propuesta.png` y `fase10-consulta.png`.
+- **Pruebas:** 64 nuevas.
+
+## Fase 9 — rama `muebleia/fase-9`
 
 ### Fase 9 — Orden de fabricación, plan de corte y exportaciones
 - **Optimizador de cortes** (`cortes.py`, se conserva el algoritmo: las distribuciones son idénticas a las de

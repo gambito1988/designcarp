@@ -321,8 +321,8 @@ Campos que se pueden corregir:
 - alto de cada cajón;
 - cantidad de estantes, barrales, divisiones y bandejas.
 
-Agregar o quitar puertas y cajones necesita sus medidas: queda para el asistente (Fase 10) o una lectura
-nueva del plano.
+Agregar o quitar puertas y cajones necesita sus medidas: hace falta una lectura
+nueva del plano (el asistente tampoco lo hace, ver D15).
 
 **Correcciones (m008):** `correcciones` solo agrega filas: `correccion`, `confirmacion` ("coincide con el
 plano") o `retiro` (vuelve a valer el plano). La vigente de cada campo es la última. Cada fila guarda:
@@ -450,3 +450,35 @@ el documento. Una receta no liberada lleva el aviso "NO ES UNA ORDEN DE FABRICAC
 - La heurística no garantiza el óptimo.
 - Las medidas no descuentan el espesor del tapacanto (como antes).
 - El presupuesto sigue con su vista para imprimir. El PDF propio es el de la orden de fabricación.
+
+### D15. Asistente con acciones confirmadas (Fase 10)
+**Principio:** el intérprete propone y el programa calcula. Un pedido en castellano se convierte en acciones de
+un catálogo cerrado (`muebleia/ai/acciones.py`). No hay acciones para borrar, validar, aprobar ni liberar.
+- **Consultas** (resumen, muebles de un ambiente, qué cambió con un plano, explicar la receta, calcular placas):
+  se responden enseguida y no escriben nada fuera del registro.
+- **Cambios** (analizar planos, cambiar una cantidad, corregir una medida, cambiar el espesor, generar la receta):
+  quedan propuestos hasta que una persona los confirma.
+
+**Recorrido de un cambio** (`asistente.py`):
+1. Se valida el esquema (sin campos de más, tipos y rangos) y el alcance: cada id tiene que ser del proyecto.
+2. La vista previa sale del mismo código que la ejecución: la del editor (D12), o la operación real dentro de
+   una transacción que se deshace.
+3. Se guarda la base: última revisión, correcciones, reglas y lo aprobado. Si algo de eso cambió al confirmar,
+   la propuesta vence. Así, si una receta se libera después de proponer, hay que pedirlo de nuevo y ver el aviso.
+4. Si toca una receta liberada o un presupuesto aprobado, hace falta además una aceptación explícita. Lo aprobado
+   no se modifica en ningún caso: el cambio crea una revisión en borrador.
+5. Si falla, se deshace todo y queda registrada como `fallida`.
+
+**Intérpretes:**
+- **Local** (`local.py`, por defecto): reglas en castellano, sin internet. Si falta un dato o el mueble nombrado
+  no existe, pregunta en vez de suponer.
+- **Claude** (`claude.py`, opcional): desactivado hasta que alguien acepta qué se envía. La pantalla muestra el
+  resumen exacto. No salen los PDF, los clientes, los precios, ni los nombres del proyecto o de los archivos; sí
+  los nombres de ambientes y muebles. Es un solo pedido con herramientas estrictas, sin bucle: no ejecuta nada.
+  La credencial la toma el SDK del entorno y no se guarda.
+
+**Límites:**
+- El paquete `anthropic` no está en `requirements.txt` ni en el instalador: ahí solo funciona el intérprete local.
+- El adaptador de Claude se probó con un cliente simulado, no contra el servicio real.
+- El intérprete local entiende un conjunto acotado de frases.
+- Agregar o quitar puertas y cajones no es una acción: necesita sus medidas.

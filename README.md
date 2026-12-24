@@ -102,6 +102,19 @@ emitida. Si la receta no está liberada, las cuatro salidas dicen "NO ES UNA ORD
 
 El plano de cortes del presupuesto también muestra estas métricas y los sobrantes.
 
+## Asistente (Proyectos)
+
+El botón "Asistente" de un proyecto recibe pedidos escritos: "agregá dos estantes al M1", "cambiá el espesor a
+25 mm", "calculá las placas", "¿por qué no puedo liberar?". Las consultas se responden enseguida. Los cambios
+muestran antes qué valores, piezas y herrajes cambian, y **no se aplican hasta que los confirmes**. Si tocan una
+receta liberada o un presupuesto aprobado, lo avisa y pide aceptarlo aparte: lo aprobado queda igual y se crea
+una revisión nueva en borrador. Si falta un dato, pregunta. No valida, no libera y no borra. Todo queda registrado.
+
+Funciona sin internet. De forma opcional se puede usar Claude para interpretar los pedidos: viene desactivado, la
+pantalla muestra qué datos se envían y hay que aceptarlo. Requiere ejecutar la app desde el código, con
+`pip install anthropic` y una credencial: `ant auth login` o `ANTHROPIC_API_KEY`
+(ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart). El instalador no lo incluye.
+
 ## Incluido
 
 Recetas de muebles con fórmulas y despiece, mano de obra por hora, ganancia e IVA por presupuesto,

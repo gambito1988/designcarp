@@ -23,6 +23,7 @@ y cada migración aplicada queda anotada en la tabla `migraciones_aplicadas` (ve
 | 6 | `m006_reglas_catalogos` | Agrega a `materiales` los datos de catálogo, crea `herrajes_modelos` y `reglas_constructivas` (versiones inmutables), pasa los perfiles constructivos a reglas, agrega `recetas_versiones.reglas_id` y `recetas.familia`. |
 | 7 | `m007_revisiones_receta` | Agrega a `recetas_versiones` la receta completa (`receta_json`, `hash_receta`), el motivo y la fecha del último cambio de estado; pasa los estados viejos a `borrador`; triggers de estado válido, de lo calculado inmutable, sin borrado y de liberada → solo reemplazada. Crea `aprobaciones` (solo se agregan filas). Agrega `muebles.receta_version_id` y `presupuestos.duplicado_de`. |
 | 8 | `m008_correcciones` | Crea `correcciones` (decisiones de una persona sobre un campo del modelo de un mueble: corrección, confirmación o retiro), sin modificaciones ni borrado; `receta_version_id` se completa una sola vez. |
+| 9 | `m009_asistente` | Crea `asistente_acciones` (lo que propone y hace el asistente), con lo propuesto inmutable, transiciones de estado controladas y sin borrado. |
 
 La Fase 9 (orden de fabricación y plan de corte) tampoco cambia el esquema: el documento se arma desde `recetas_versiones.receta_json` cada vez que se pide.
 
@@ -68,6 +69,7 @@ La Fase 8 (vista 3D) no cambia el esquema: el modelo 3D se calcula desde la rece
 | `perfiles_constructivos` | (reemplazada) | Se conserva. La migración 006 copió cada fila como versión de `reglas_constructivas`; ya no se escribe. |
 | `reglas_constructivas` | ConstructionRuleSet | Una versión por guardado, del taller (`proyecto_id` NULL) o de un proyecto. `valores_json` (lo cargado), `confirmadas_json` (valores habituales confirmados sin cambiarlos), `selecciones_json` (placa de caja, de frentes y de fondo, cantos, bisagra, corredera), `motivo`. **No se modifica ni se borra** (triggers). |
 | `herrajes_modelos` | catálogo de herrajes (§10) | tipo (bisagra, corredera, otro), fabricante, modelo, material de precio, ficha, `parametros_json` (datos de la ficha), accesorios, `estado` (sin_confirmar o confirmado), `origen` (usuario o importado), `activo`, `reemplaza_id`. La ficha no se modifica: se carga una versión nueva. |
+| `asistente_acciones` | acciones del asistente (§13) | Una fila por acción: pedido, intérprete (`local` o `claude:modelo`), acción y parámetros validados, vista previa, `base_json` (estado sobre el que se calculó), resultado y quién decidió. `estado`: `consultada`, o `propuesta` → `confirmada` → `ejecutada`/`fallida`, o `propuesta` → `descartada`. Lo propuesto no se modifica y nada se borra (triggers). |
 | `eventos_cambio` | change_events | entidad, tipo, antes y después en JSON, usuario, fecha. **Solo se agregan filas** (triggers). |
 | `migraciones_aplicadas` | — | número, descripción, fecha y copia previa de cada migración |
 
@@ -108,6 +110,8 @@ La Fase 8 (vista 3D) no cambia el esquema: el modelo 3D se calcula desde la rece
 | `correccion_aplicada` | al corregir medidas en el editor: valores antes; valores nuevos, del plano, motivo, revisión y correcciones |
 | `campos_confirmados` | al revisar campo por campo que el valor del plano es correcto |
 | `correccion_retirada` | al retirar una corrección: el campo vuelve a valer lo del plano |
+| `asistente_ejecuto`, `asistente_fallo` | al confirmar una acción del asistente: acción, parámetros, pedido e intérprete, o el error (y no queda nada a medias) |
+| `asistente_configurado` | al elegir el intérprete (sin proyecto): proveedor antes y después, y modelo |
 | `instancia_modificada` | al aceptar que un mueble cambió de medidas en una versión nueva: medidas antes y después |
 
 Un cambio que no cambia nada (asignar el mismo ambiente, poner el mismo estado) no registra evento.

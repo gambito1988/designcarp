@@ -20,7 +20,7 @@
 | 7 Editor 2D | capas de evidencia, árbol del proyecto, corrección con vista previa | `muebleia/editor`, `incremental.py`, `web/editor.js`, `migraciones/m008_*` | una corrección recalcula y conserva de dónde salió el dato | ✅ |
 | 8 3D | prueba de concepto antes de elegir una dependencia (WebGL propio, ver `docs/POC_3D.md`) | `muebleia/modelo3d`, `incremental.py`, `web/modelo3d.js` | 2D, 3D y despiece coinciden | ✅ |
 | 9 Cortes/exportación | métricas, sobrantes, JSON y PDF desde el snapshot | `cortes.py`, `exportar.py`, `muebleia/exports`, `web/orden.js` | pantalla, Excel, PDF y JSON coinciden | ✅ |
-| 10 Asistente IA | acciones estructuradas con confirmación; proveedor que se puede desactivar | `muebleia/ai` | no cambia nada aprobado sin confirmación | pendiente |
+| 10 Asistente IA | acciones estructuradas con confirmación; proveedor que se puede desactivar | `muebleia/ai`, `asistente.py`, `web/asistente.js`, `migraciones/m009_*` | no cambia nada aprobado sin confirmación | ✅ |
 
 ## Riesgos
 

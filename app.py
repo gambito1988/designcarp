@@ -15,6 +15,7 @@ import precios_ejemplo
 import planos
 import desarme
 import incremental
+import asistente
 import catalogo
 from db import RECURSOS, Error, actualizar, config, db, fila, filas, iniciar, insertar, numero, texto
 
@@ -341,6 +342,7 @@ app.register_blueprint(planos.rutas)
 app.register_blueprint(desarme.rutas)
 app.register_blueprint(incremental.rutas)
 app.register_blueprint(catalogo.rutas)
+app.register_blueprint(asistente.rutas)
 app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024
 
 
