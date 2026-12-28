@@ -116,6 +116,6 @@ La Fase 8 (vista 3D) no cambia el esquema: el modelo 3D se calcula desde la rece
 
 Un cambio que no cambia nada (asignar el mismo ambiente, poner el mismo estado) no registra evento.
 
-## Pendiente (ver IMPLEMENTATION_PLAN.md)
+## Estado (ver IMPLEMENTATION_PLAN.md)
 
-- Fase 5: catálogo de herrajes y reglas constructivas versionadas.
+Las Fases 0 a 10 ya están implementadas (esquema v9). La rama `feature/gemini-vision-planos` agrega la migración 10 (`gemini_interpretaciones` y `gemini_revisiones`, inmutables; ver `docs/GEMINI_VISION.md`).

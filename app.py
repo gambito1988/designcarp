@@ -1,8 +1,8 @@
 """DesignCarp: presupuestos para carpintería. Ejecutar: python app.py"""
-import base64
-import binascii
+import io
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 from datetime import date
@@ -21,6 +21,7 @@ import desarme
 import incremental
 import asistente
 import catalogo
+import gemini_panel
 from db import RECURSOS, Error, actualizar, config, db, fila, filas, iniciar, insertar, numero, texto
 
 app = Flask(__name__, static_folder=str(RECURSOS / "web"), static_url_path="")
@@ -89,38 +90,6 @@ def inicio():
     return app.send_static_file("index.html")
 
 
-@app.post("/api/gemini/interpretar")
-def gemini_interpretar():
-    """Interpreta un archivo puntual; el usuario debe consentir el envío a Google."""
-    f = cuerpo()
-    if f.get("consentimiento") is not True:
-        raise Error("Confirmá que aceptás enviar este plano a Google Gemini.")
-    nombre = os.path.basename(str(f.get("nombre") or "plano.pdf"))
-    extension = os.path.splitext(nombre)[1].lower()
-    if extension not in (".pdf", ".png", ".jpg", ".jpeg", ".webp"):
-        raise Error("Formato no admitido. Usá PDF, PNG, JPG o WEBP.")
-    contenido = f.get("contenido")
-    if not isinstance(contenido, str) or len(contenido) > 21 * 1024 * 1024:
-        raise Error("El archivo está vacío o supera el límite permitido.")
-    try:
-        datos_archivo = base64.b64decode(contenido, validate=True)
-    except (binascii.Error, ValueError):
-        raise Error("El archivo recibido no tiene una codificación válida.")
-    if not datos_archivo or len(datos_archivo) > 15 * 1024 * 1024:
-        raise Error("El archivo está vacío o supera el límite de 15 MB.")
-    temporal = None
-    try:
-        with tempfile.NamedTemporaryFile(prefix="designcarp-gemini-", suffix=extension, delete=False) as tmp:
-            temporal = tmp.name
-            tmp.write(datos_archivo)
-        from muebleia.ai.gemini_vision import interpretar_plano
-        resultado = interpretar_plano(temporal, consentimiento_explicito=True)
-        return jsonify(resultado)
-    finally:
-        if temporal and os.path.exists(temporal):
-            os.remove(temporal)
-
-
 @app.get("/api/datos")
 def datos():
     ids = filas("SELECT id FROM presupuestos ORDER BY id DESC")
@@ -134,12 +103,33 @@ def datos():
     })
 
 
+def datos_cliente(f):
+    return {
+        "nombre": texto(f.get("nombre"), "nombre"),
+        "telefono": str(f.get("telefono") or "").strip(),
+        "domicilio": str(f.get("domicilio") or "").strip(),
+    }
+
+
 @app.post("/api/clientes")
 def cliente():
-    f = cuerpo()
-    nuevo = insertar("clientes", nombre=texto(f.get("nombre"), "nombre"),
-                     telefono=f.get("telefono", "").strip(), domicilio=f.get("domicilio", "").strip())
-    return guardar({"id": nuevo})
+    return guardar({"id": insertar("clientes", **datos_cliente(cuerpo()))})
+
+
+@app.post("/api/clientes/<int:cid>")
+def editar_cliente(cid):
+    fila("SELECT id FROM clientes WHERE id=?", cid)
+    actualizar("clientes", cid, **datos_cliente(cuerpo()))
+    return guardar({"id": cid})
+
+
+@app.delete("/api/clientes/<int:cid>")
+def borrar_cliente(cid):
+    fila("SELECT id FROM clientes WHERE id=?", cid)
+    if filas("SELECT id FROM presupuestos WHERE cliente_id=?", cid):
+        raise Error("Ese cliente tiene presupuestos asociados y no se puede borrar.")
+    db().execute("DELETE FROM clientes WHERE id=?", (cid,))
+    return guardar({})
 
 
 def datos_material(f):
@@ -237,6 +227,27 @@ def ajustes(pid):
     return guardar({})
 
 
+@app.get("/api/config/backup")
+def descargar_backup():
+    """Genera y descarga una copia consistente de la base SQLite (para guardarla fuera del disco)."""
+    temporal = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="designcarp-backup-", suffix=".db", delete=False) as tmp:
+            temporal = tmp.name
+        destino = sqlite3.connect(temporal)
+        try:
+            db().backup(destino)
+        finally:
+            destino.close()
+        with open(temporal, "rb") as fh:
+            datos_db = io.BytesIO(fh.read())
+        nombre = f"designcarp-backup-{date.today().isoformat()}.db"
+        return send_file(datos_db, as_attachment=True, download_name=nombre, mimetype="application/x-sqlite3")
+    finally:
+        if temporal and os.path.exists(temporal):
+            os.remove(temporal)
+
+
 @app.post("/api/config")
 def guardar_config():
     f = {**config(), **cuerpo()}
@@ -247,6 +258,13 @@ def guardar_config():
     for clave in ("horas_mes", "validez"):
         if not str(f[clave]).isdigit() or int(f[clave]) == 0:
             raise Error("Horas por mes y validez tienen que ser números enteros mayores que cero.")
+    if f.get("ocr_motor") not in ("auto", "ninguno"):
+        raise Error("El motor de OCR tiene que ser 'auto' o 'ninguno'.")
+    for clave in ("incremental_puntaje_minimo", "incremental_peso_fingerprint", "incremental_peso_ambiente",
+                  "incremental_peso_tipo", "incremental_peso_dimension_cerca", "incremental_peso_dimension_lejos"):
+        val = str(f.get(clave, "")).strip()
+        if not val.isdigit() or not 0 <= int(val) <= 200:
+            raise Error(f"El ajuste '{clave}' tiene que ser un número entero entre 0 y 200.")
     for clave, v in f.items():
         db().execute("UPDATE config SET valor=? WHERE clave=?", (str(v).strip(), clave))
     return guardar({})
@@ -265,6 +283,32 @@ def presupuesto():
         margen=int(c["margen"]), impuestos=int(c["impuestos"]), iva=int(c["iva"]), modo=c["modo"],
         desperdicio=int(c["desperdicio"]))
     return guardar({"id": nuevo})
+
+
+@app.post("/api/presupuestos/<int:pid>")
+def editar_presupuesto(pid):
+    p = editable(pid)
+    f = cuerpo()
+    cid = fila("SELECT id FROM clientes WHERE id=?", f.get("cliente_id", p["cliente_id"]))["id"]
+    validez_txt = str(f.get("validez", p["validez"])).strip()
+    if not validez_txt.isdigit() or int(validez_txt) == 0:
+        raise Error("La validez tiene que ser un número entero mayor que cero.")
+    actualizar(
+        "presupuestos", pid,
+        cliente_id=cid,
+        descripcion=texto(f.get("descripcion", p["descripcion"]), "descripción del trabajo"),
+        plazo=str(f.get("plazo", p["plazo"]) or "").strip(),
+        validez=int(validez_txt),
+        garantia=str(f.get("garantia", p["garantia"]) or "").strip(),
+    )
+    return guardar({"id": pid})
+
+
+@app.delete("/api/presupuestos/<int:pid>")
+def borrar_presupuesto(pid):
+    editable(pid)
+    db().execute("DELETE FROM presupuestos WHERE id=?", (pid,))
+    return guardar({})
 
 
 @app.post("/api/presupuestos/<int:pid>/items")
@@ -379,6 +423,7 @@ app.register_blueprint(desarme.rutas)
 app.register_blueprint(incremental.rutas)
 app.register_blueprint(catalogo.rutas)
 app.register_blueprint(asistente.rutas)
+app.register_blueprint(gemini_panel.rutas)
 app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024
 
 

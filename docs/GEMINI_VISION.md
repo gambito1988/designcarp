@@ -1,10 +1,17 @@
 # Gemini Vision para interpretación de planos
 
-## Estado de esta primera entrega
+## Estado de esta entrega
 
-Esta fase incorpora el adaptador opcional muebleia/ai/gemini_vision.py, su contrato JSON y pruebas sin red.
-Todavía no agrega un botón a la interfaz ni conecta el resultado con el despiece: eso requiere una pantalla de
-consentimiento y revisión que se implementará en la siguiente fase.
+Esta rama incorpora el adaptador opcional `muebleia/ai/gemini_vision.py`, su contrato JSON, el módulo
+`gemini_panel.py` (`/api/gemini/configuracion`, `GET /api/gemini/proyectos/<id>`, `POST /api/gemini/interpretar`,
+`POST /api/gemini/interpretaciones/<id>/revisar` y `POST /api/gemini/interpretaciones/<id>/aplicar-editor`),
+la migración 10 (`gemini_interpretaciones` y `gemini_revisiones`, ambas inmutables), la comparación automática
+contra la lectura determinista (`medidas` y `vistas`), el panel de revisión en Proyectos (`web/gemini.js`,
+aislado por proyecto) y pruebas sin red.
+
+Las medidas confirmadas o corregidas por una persona se pueden enviar al editor 2D como correcciones manuales
+(reutilizando `incremental.aplicar_correcciones()`), generando una revisión nueva de la receta sin sobrescribir
+la propuesta original de IA ni liberar órdenes automáticamente.
 
 ## Instalación
 

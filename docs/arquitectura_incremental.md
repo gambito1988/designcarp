@@ -163,7 +163,12 @@ de nuevo genera la versión 2 sin pisar la 1); y que cambiar el puntaje mínimo 
 sintéticos en `fixtures/` (sin PDFs privados ni reales), generados con `pypdfium2` —
 ver `fixtures/generar.py`.
 
-## Qué quedó sin implementar
+## Nota de actualización
+
+Este documento describe el diseño incremental original. El OCR opcional (Tesseract local) y las Fases 2 a 10
+se implementaron posteriormente: ver `docs/ARCHITECTURE.md` y `docs/IMPLEMENTATION_PLAN.md`.
+
+## Qué quedó sin implementar (en la primera versión)
 
 Una sola cosa, deliberadamente: **OCR como extensión desacoplada**. Hoy ninguna página
 pasa por OCR — `detector.py` y `planos.cotas()` solo leen texto que el PDF ya tiene

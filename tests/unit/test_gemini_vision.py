@@ -83,3 +83,52 @@ def test_rechaza_formato_no_admitido_antes_de_llamar_a_gemini(tmp_path):
     with pytest.raises(Error, match="Formato no admitido"):
         gemini.interpretar_plano(archivo, consentimiento_explicito=True, cliente=cliente)
     assert cliente.llamadas == []
+
+
+def test_detecta_tipo_archivo_por_magic_bytes():
+    assert gemini.detectar_tipo_archivo(b"%PDF-1.4\n...") == "application/pdf"
+    assert gemini.detectar_tipo_archivo(b"\x89PNG\r\n\x1a\n...") == "image/png"
+    assert gemini.detectar_tipo_archivo(b"\xff\xd8\xff\xe0...") == "image/jpeg"
+    assert gemini.detectar_tipo_archivo(b"RIFF\x12\x34\x56\x78WEBP...") == "image/webp"
+    assert gemini.detectar_tipo_archivo(b"MZexecutable") is None
+    assert gemini.detectar_tipo_archivo(b"texto plano") is None
+
+
+def test_rechaza_extension_falsa_o_contenido_invalido(tmp_path):
+    archivo = tmp_path / "plano.pdf"
+    archivo.write_bytes(b"no-es-un-pdf")
+    cliente = ClienteFalso("{}")
+    with pytest.raises(Error, match="contenido del archivo"):
+        gemini.interpretar_plano(archivo, consentimiento_explicito=True, cliente=cliente)
+    assert cliente.llamadas == []
+
+    disfrazado = tmp_path / "plano.png"
+    disfrazado.write_bytes(b"%PDF-1.4\n...")
+    with pytest.raises(Error, match="extensión del archivo no coincide"):
+        gemini.interpretar_plano(disfrazado, consentimiento_explicito=True, cliente=cliente)
+    assert cliente.llamadas == []
+
+
+def test_rechaza_vista_con_pagina_invalida():
+    datos = respuesta_valida()
+    datos["vistas"][0]["pagina"] = 0
+    with pytest.raises(Error, match="número de página válido"):
+        gemini.validar_interpretacion(datos)
+
+
+def test_estado_no_expone_la_clave(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "secreto-super-privado")
+    monkeypatch.setattr(gemini, "_sdk_instalado", lambda: False)
+    est = gemini.estado()
+    assert est["configurado"] is False
+    assert est["clave_configurada"] is True
+    assert est["sdk_instalado"] is False
+    assert "secreto-super-privado" not in json.dumps(est)
+    assert "requirements-gemini.txt" in est["motivo"]
+
+
+def test_mensaje_error_api_traduce_errores_sin_exponer_clave():
+    assert "GEMINI_API_KEY" in gemini._mensaje_error_api(RuntimeError("401 invalid api_key=XYZ"))
+    assert "cuota" in gemini._mensaje_error_api(RuntimeError("429 RESOURCE_EXHAUSTED"))
+    assert "no está disponible" in gemini._mensaje_error_api(RuntimeError("404 model not found"))
+    assert "XYZ" not in gemini._mensaje_error_api(RuntimeError("401 invalid api_key=XYZ"))

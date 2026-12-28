@@ -16,10 +16,10 @@ El registro es explícito (no se buscan archivos en disco) para que PyInstaller 
 en el instalador sin configuración extra.
 """
 from . import m001_base, m002_ambientes_eventos, m003_lectura_pdf, m004_vistas, m005_hallazgos, m006_reglas_catalogos, \
-    m007_revisiones_receta, m008_correcciones, m009_asistente
+    m007_revisiones_receta, m008_correcciones, m009_asistente, m010_gemini_vision
 
 MIGRACIONES = [m001_base, m002_ambientes_eventos, m003_lectura_pdf, m004_vistas, m005_hallazgos, m006_reglas_catalogos,
-               m007_revisiones_receta, m008_correcciones, m009_asistente]
+               m007_revisiones_receta, m008_correcciones, m009_asistente, m010_gemini_vision]
 
 
 def ultima():

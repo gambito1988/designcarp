@@ -3,7 +3,7 @@ const SECCIONES = ["Inicio", "Planos", "Proyectos", "Presupuestos", "Clientes", 
 let datos, seccion = "Inicio", abierto = null, hoja = false;
 let cortes = null, ajusteCorte = { kerf: "4", margen: "10", sobrante: "100" };
 let analisis = null, visor = null, trabajo = { presupuesto: "", receta: "", valores: {}, activo: "ancho", sumar: false, zoom: 100 };
-let receta = null, linea = null, material = null, nuevo = null, editando = null;
+let receta = null, linea = null, material = null, cliente = null, nuevo = null, editando = null;
 
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -45,6 +45,15 @@ const MEDIDAS = [["ancho", "Ancho A (mm)", 0], ["alto", "Alto H (mm)", 0], ["pro
   ["espesor", "Espesor caja E (mm)", 1], ["zocalo", "Zócalo Z (mm)", 0], ["luz", "Luz entre frentes L (mm)", 1],
   ["puertas", "Puertas NP", 0], ["estantes", "Estantes NE", 0], ["cajones", "Cajones NC", 0]];
 const camposMedidas = (v) => MEDIDAS.map(([n, t, d]) => campo(n, t, v[n] === undefined ? "" : dec(v[n], d))).join("");
+
+function formCliente(c) {
+  const v = c || {};
+  return formulario(c ? `clientes/${c.id}` : "clientes",
+    campo("nombre", "Nombre", v.nombre || "") +
+    campo("telefono", "Teléfono", v.telefono || "", "") +
+    campo("domicilio", "Domicilio", v.domicilio || "", ""),
+    c ? "Guardar cambios" : "Agregar cliente") + (c ? `<p>${boton("cliente", "", "Cancelar")}</p>` : "");
+}
 
 function formMaterial(m) {
   const v = m || {};
@@ -203,6 +212,25 @@ function listaMuebles(p) {
       `<tr><td>${esc(x.nombre)}</td><td>${x.cantidad}</td><td>${x.largo}</td><td>${x.ancho}</td><td>${esc(x.material)}</td><td>${x.canto ? `${x.canto_largos}L + ${x.canto_anchos}C` : ""}</td></tr>`).join("")}</tbody></table></details></section>`).join("");
 }
 
+const INCREMENTAL_CLAVES = [
+  ["incremental_puntaje_minimo", "Puntaje mínimo de coincidencia"],
+  ["incremental_peso_fingerprint", "Peso: misma huella"],
+  ["incremental_peso_ambiente", "Peso: mismo ambiente"],
+  ["incremental_peso_tipo", "Peso: mismo tipo de mueble"],
+  ["incremental_peso_dimension_cerca", "Peso: medida cercana"],
+  ["incremental_peso_dimension_lejos", "Peso: medida lejana"],
+];
+
+function formPresupuesto(p) {
+  return `<details><summary class="boton">Datos del presupuesto</summary>` + formulario(`presupuestos/${p.id}`,
+    lista("cliente_id", "Cliente", datos.clientes.map((c) => [c.id, c.nombre]), p.cliente_id) +
+    campo("descripcion", "Descripción del trabajo", p.descripcion) +
+    campo("plazo", "Plazo de entrega", p.plazo || "", "") +
+    campo("validez", "Validez (días)", p.validez) +
+    campo("garantia", "Garantía", p.garantia || "", ""),
+    "Guardar datos") + `</details>`;
+}
+
 function formAjustes(p) {
   return `<details><summary class="boton">Ganancia, IVA y valor hora</summary>` + formulario(`presupuestos/${p.id}/ajustes`,
     lista("modo", "Cómo aplicar la ganancia", MODOS, p.modo) + campo("margen", "Ganancia (%)", dec(p.margen, 2)) +
@@ -236,10 +264,10 @@ const VISTAS = {
       tablaPresupuestos(datos.presupuestos);
   },
   Clientes() {
-    return formulario("clientes", campo("nombre", "Nombre") + campo("telefono", "Teléfono", "", "") +
-      campo("domicilio", "Domicilio", "", ""), "Agregar cliente") +
-      tabla(["Nombre", "Teléfono", "Domicilio"], datos.clientes.map((c) =>
-        `<tr><td>${esc(c.nombre)}</td><td>${esc(c.telefono)}</td><td>${esc(c.domicilio)}</td></tr>`), "Sin clientes.");
+    return formCliente(datos.clientes.find((c) => c.id === cliente)) +
+      tabla(["Nombre", "Teléfono", "Domicilio", ""], datos.clientes.map((c) =>
+        `<tr><td>${esc(c.nombre)}</td><td>${esc(c.telefono)}</td><td>${esc(c.domicilio)}</td>
+         <td>${boton("cliente", c.id, "Editar")} ${boton("borrar", "clientes/" + c.id, "Borrar")}</td></tr>`), "Sin clientes.");
   },
   Materiales() {
     return `<p class="linea">${boton("precios", 1, "Cargar precios de ejemplo")}</p>
@@ -285,8 +313,16 @@ const VISTAS = {
       campo("iva", "IVA (%)", dec(c.iva, 2)) + campo("desperdicio", "Desperdicio de placa (%)", dec(c.desperdicio, 2)) +
       campo("impuestos", "Impuestos y comisiones sobre la venta (%)", dec(c.impuestos, 2)) +
       campo("validez", "Validez del presupuesto (días)", c.validez) +
-      campo("garantia", "Garantía", c.garantia, ""), "Guardar") +
-      `<p class="suave">Los cambios se aplican a los presupuestos nuevos.</p>`;
+      campo("garantia", "Garantía", c.garantia, "") +
+      lista("ocr_motor", "OCR para planos escaneados", [["auto", "Automático (Tesseract local)"], ["ninguno", "Desactivado"]], c.ocr_motor || "auto") +
+      `<details class="config-avanzado"><summary class="boton">Reconocimiento incremental (avanzado)</summary><div class="grid-avanzado">` +
+      INCREMENTAL_CLAVES.map(([k, label]) => campo(k, label, c[k] ?? "0")).join("") +
+      `</div></details>`, "Guardar") +
+      `<p class="suave">Los cambios se aplican a los presupuestos nuevos (el OCR y los pesos aplican al procesar planos).</p>
+      <section class="panel relleno"><h2>Copia de seguridad externa</h2>
+        <p class="suave">Descargá una copia completa de la base de datos (<code>designcarp.db</code>) para guardarla en un pendrive o en la nube.</p>
+        <p class="linea" style="margin-top:10px"><button type="button" data-backup="1">Descargar copia de seguridad</button></p>
+      </section>`;
   },
 };
 
@@ -308,7 +344,7 @@ function editor(p) {
     formulario(ruta, oculto("tipo", "fijo") + lista("detalle", "Precio fijo (se suma al final)", [["Flete", "Flete"], ["Instalación y anclaje", "Instalación y anclaje"]]) + campo("precio", "Importe final ($)"), "Agregar precio fijo");
   const resumen = [["Materiales", t.materiales], ["Insumos", t.insumos], ["Mano de obra", t.mano], ["Gastos fijos", t.fijos],
     ["Otros", t.otros], ["Costo", t.costo], ["Otros impuestos", t.impuestos], ["Ganancia", t.ganancia], ["Neto", t.precio], ["IVA", t.iva], ["Flete e instalación", t.aparte]];
-  return `<div class="editor"><div class="izq">${p.estado === "borrador" ? formAjustes(p) + formMueble(p) : ""}${listaMuebles(p)}${renglones(p)}${altas}</div><aside>
+  return `<div class="editor"><div class="izq">${p.estado === "borrador" ? formPresupuesto(p) + formAjustes(p) + formMueble(p) : ""}${listaMuebles(p)}${renglones(p)}${altas}</div><aside>
     <span class="suave">Total final</span><span class="precio">${pesos(t.total)}</span>
     <dl>${resumen.map(([n, v]) => `<dt>${n}</dt><dd>${pesos(v)}</dd>`).join("")}</dl>
     <label>Estado<select id="estado" ${p.estado === "aprobado" ? "disabled" : ""}>${["borrador", "enviado", "aprobado", "rechazado", "vencido"].map((e) =>
@@ -318,7 +354,8 @@ function editor(p) {
     <p><button data-duplicarpresupuesto="${p.id}">Duplicar presupuesto</button></p>
     <p><button data-hoja="1">Vista del cliente</button></p>
     <p><button data-cortes="1">Plano de cortes</button></p>
-    <p><button data-excel="1">Exportar a Excel</button></p></aside></div>`;
+    <p><button data-excel="1">Exportar a Excel</button></p>
+    ${p.estado === "borrador" ? `<p>${boton("borrar", "presupuestos/" + p.id, "Borrar borrador")}</p>` : ""}</aside></div>`;
 }
 
 function vistaCliente(p) {
@@ -388,6 +425,22 @@ async function bajarExcel() {
   } catch (x) { avisar(x.message); }
 }
 
+async function bajarBackup() {
+  avisar("Generando copia de seguridad…", "ok");
+  try {
+    const r = await fetch("/api/config/backup");
+    if (!r.ok) throw new Error((await r.json()).error || "No se pudo generar la copia.");
+    const disp = r.headers.get("Content-Disposition") || "";
+    const match = /filename="?([^";]+)"?/i.exec(disp);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = match ? match[1] : "designcarp-backup.db";
+    a.click();
+    URL.revokeObjectURL(a.href);
+    avisar("Copia de seguridad descargada.", "ok");
+  } catch (x) { avisar(x.message); }
+}
+
 function dibujar() {
   $("menu").querySelectorAll("button").forEach((b) => b.toggleAttribute("aria-current", false));
   $("menu").querySelector(`[data-seccion="${seccion}"]`).setAttribute("aria-current", "page");
@@ -418,6 +471,7 @@ document.addEventListener("click", async (e) => {
     catch (x) { return avisar(x.message); }
   }
   if (d.excel) return bajarExcel();
+  if (d.backup) return bajarBackup();
   if (d.cortes) return verCortes();
   if (d.duplicarpresupuesto) {
     try {
@@ -443,13 +497,14 @@ document.addEventListener("click", async (e) => {
   if (d.cerrarcortes) cortes = null;
   else if (d.cerrar) visor = null;
   else if (d.cerraranalisis) analisis = null;
-  else if (d.seccion) { visor = analisis = cortes = null; seccion = d.seccion; abierto = receta = linea = material = nuevo = editando = null; hoja = false; }
+  else if (d.seccion) { visor = analisis = cortes = null; seccion = d.seccion; abierto = receta = linea = material = cliente = nuevo = editando = null; hoja = false; }
   else if (d.abrir) { cortes = null; seccion = "Presupuestos"; abierto = Number(d.abrir); nuevo = editando = null; }
   else if (d.hoja !== undefined) hoja = Boolean(d.hoja);
   else if (d.imprimir) return window.print();
   else if (d.receta !== undefined) { receta = Number(d.receta) || null; linea = null; }
   else if (d.linea !== undefined) linea = Number(d.linea) || null;
   else if (d.material !== undefined) material = Number(d.material) || null;
+  else if (d.cliente !== undefined) cliente = Number(d.cliente) || null;
   else if (d.editar) { editando = Number(d.editar); nuevo = null; }
   else if (d.cancelar) nuevo = editando = null;
   else if (d.duplicar) return accion(async () => { receta = (await api(`recetas/${d.duplicar}/duplicar`, {})).id; });
@@ -460,14 +515,16 @@ document.addEventListener("click", async (e) => {
     return accion(async () => {
       await api(d.borrar, {}, "DELETE");
       if (d.borrar.startsWith("recetas/")) receta = null;
-      linea = material = editando = null;
+      if (d.borrar.startsWith("presupuestos/")) { abierto = null; cortes = null; hoja = false; }
+      linea = material = cliente = editando = null;
       visor = analisis = null;
     });
   } else return;
   avisar(""); dibujar();
-  if (d.material) {  // el formulario está arriba de la lista: hay que llevar la vista hasta ahí
-    const campoPrecio = document.querySelector('#vista form [name="precio"]');
-    campoPrecio.scrollIntoView({ block: "center" }); campoPrecio.focus();
+  if (d.material || d.cliente) {  // el formulario está arriba de la lista: hay que llevar la vista hasta ahí
+    const selector = d.material ? '#vista form [name="precio"]' : '#vista form [name="nombre"]';
+    const campoFoco = document.querySelector(selector);
+    if (campoFoco) { campoFoco.scrollIntoView({ block: "center" }); campoFoco.focus(); }
   }
 });
 
@@ -493,7 +550,7 @@ document.addEventListener("submit", async (e) => {
     const r = await api(ruta, envio);
     if (ruta === "presupuestos") abierto = r.id;
     if (ruta === "recetas") receta = r.id;
-    linea = material = nuevo = editando = null;
+    linea = material = cliente = nuevo = editando = null;
   }).then(() => { if (desdePlano && !$("aviso").textContent) avisar("Mueble agregado al presupuesto.", "ok"); });
 });
 

@@ -179,4 +179,25 @@ tr.cambiado td { background: #fff6d6; }
 .config-asistente pre { max-height: 300px; overflow: auto; background: #f6f8f9; padding: 10px; border-radius: 6px; font-size: .8rem; }
 
 /* Gemini Vision: revisión de interpretación de planos */
-.gemini-panel h2{padding:0 0 10px}.gemini-controles{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px}.gemini-controles label{flex:1 1 220px}.gemini-consentimiento{display:flex;flex-direction:row;align-items:center;gap:8px}.gemini-consentimiento input{width:18px;height:18px;min-height:0}.gemini-resumen{margin-top:18px;display:flex;flex-direction:column;gap:10px}.gemini-resumen h3{margin:12px 0 2px}.gemini-resumen dl{display:grid;grid-template-columns:repeat(3,minmax(100px,1fr));gap:8px}.gemini-resumen dd{margin:0;font-weight:700}.gemini-resumen table{min-width:760px;font-size:.9em}.gemini-resumen th,.gemini-resumen td{padding:8px}
+.gemini-panel { display: flex; flex-direction: column; gap: 10px; }
+.gemini-panel h2 { padding: 0; }
+.gemini-controles { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; }
+.gemini-controles label { flex: 1 1 220px; }
+.gemini-archivo-info { font-size: .85em; }
+.gemini-consentimiento { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.gemini-consentimiento input { width: 18px; height: 18px; min-height: 0; }
+.gemini-resumen { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+.gemini-resumen h3 { margin: 12px 0 2px; }
+.gemini-resumen dl { display: grid; grid-template-columns: repeat(3, minmax(100px, 1fr)); gap: 8px; }
+.gemini-resumen dd { margin: 0; font-weight: 700; }
+.gemini-resumen table { min-width: 760px; font-size: .9em; }
+.gemini-resumen th, .gemini-resumen td { padding: 8px; }
+.gemini-acciones { display: flex; flex-wrap: wrap; gap: 6px; }
+.gemini-historial { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.gemini-historial h3 { margin: 8px 0 2px; }
+.gemini-hist-item { border: 1px solid #e3e7ea; border-radius: 6px; padding: 8px 12px; background: #fafbfc; }
+.gemini-hist-item > summary { font-weight: 600; }
+.gemini-aplicar { margin-top: 8px; padding: 10px 12px; border: 1px solid #d5e2ea; border-radius: 6px; background: #f3f8fb; display: flex; flex-direction: column; gap: 8px; }
+.gemini-aplicar .linea { align-items: flex-end; flex-wrap: wrap; }
+.config-avanzado { flex-basis: 100%; }
+.grid-avanzado { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }

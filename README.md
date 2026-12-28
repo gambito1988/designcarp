@@ -123,8 +123,8 @@ presupuesto aprobado bloqueado (se duplica para cambiarlo), vista para imprimir 
 
 ## Pendiente
 
-Desarme de vistas sin interior (cocinas, baños), editar o borrar clientes,
-copia de seguridad fuera del disco.
+Desarme de vistas sin interior (cocinas, baños), fondo embutido/ranurado y descuento de tapacanto en cortes.
+(Para respaldo externo manual, **Configuración > Descargar copia de seguridad** baja una copia consistente de la base.)
 
 La vista del cliente no es una factura. Confirmar con un contador los datos legales y el IVA.
 
@@ -160,7 +160,15 @@ Para leer planos escaneados o fotos hace falta **Tesseract**, que se instala apa
 no pudo leer. Además del inglés que trae, conviene el castellano: copiar `spa.traineddata` (del repositorio
 `tesseract-ocr/tessdata_fast`) en `C:\Program Files\Tesseract-OCR\tessdata` (pide permiso de administrador).
 Tesseract corre en la PC: las imágenes no se envían a ningún servicio externo. Para desactivarlo,
-en la tabla de configuración se cambia `ocr_motor` a `ninguno`.
+en **Configuración > OCR para planos escaneados** se elige **Desactivado** (`ocr_motor` = `ninguno`).
+
+## Interpretación visual opcional con Gemini
+
+En la rama `feature/gemini-vision-planos`, **Proyectos** incluye un panel opcional para enviar un documento
+del proyecto o un archivo puntual a Google Gemini con consentimiento explícito, compararlo contra la lectura
+determinista local y revisar cada medida (confirmar, corregir o descartar) sin sobrescribir la propuesta
+original. Requiere `.venv\Scripts\python -m pip install -r requirements-gemini.txt` y `GEMINI_API_KEY`
+en el entorno (no se incluye en el instalador). Ver `docs/GEMINI_VISION.md`.
 
 ## Copias de seguridad y recuperación
 

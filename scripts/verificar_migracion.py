@@ -61,7 +61,14 @@ def main():
             if faltan:
                 problemas.append(f"{tabla}: faltan columnas {faltan}")
             indices = [cols_d.index(c) for c in cols_a if c in cols_d]
-            if len(filas_a) != len(filas_d) or [tuple(f[i] for i in indices) for f in filas_d] != filas_a:
+            proyectadas = [tuple(f[i] for i in indices) for f in filas_d]
+            if tabla == "migraciones_aplicadas" and version_despues > version_antes:
+                if proyectadas[:len(filas_a)] != filas_a or len(proyectadas) < len(filas_a):
+                    problemas.append(f"{tabla}: cambiaron los datos")
+                    marca = "  <- DISTINTO"
+                else:
+                    marca = f"  (+{len(proyectadas) - len(filas_a)} nuevas)"
+            elif len(filas_a) != len(filas_d) or proyectadas != filas_a:
                 problemas.append(f"{tabla}: cambiaron los datos")
                 marca = "  <- DISTINTO"
         else:
