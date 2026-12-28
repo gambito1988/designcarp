@@ -4,7 +4,7 @@
 ; Espera que dist\DesignCarp ya exista (generado por PyInstaller).
 
 #define MyAppName "DesignCarp"
-#define MyAppVersion "2.0"
+#define MyAppVersion "3.0"
 #define MyAppPublisher "DesignCarp"
 #define MyAppExeName "DesignCarp.exe"
 
@@ -30,6 +30,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Files]
 Source: "..\dist\DesignCarp\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\build\seed\designcarp.db"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

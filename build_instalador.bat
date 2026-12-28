@@ -21,6 +21,11 @@ if not exist %ISCC% (
 )
 
 echo.
+echo Generando base de datos inicial con recetas sin precios...
+.venv\Scripts\python scripts\generar_db_inicial.py
+if errorlevel 1 goto error
+
+echo.
 echo Generando el instalador...
 %ISCC% installer\DesignCarp.iss
 if errorlevel 1 goto error
