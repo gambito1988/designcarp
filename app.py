@@ -1,5 +1,9 @@
 """DesignCarp: presupuestos para carpintería. Ejecutar: python app.py"""
+import base64
+import binascii
 import json
+import os
+import tempfile
 import threading
 from datetime import date
 from urllib.parse import urlsplit
@@ -83,6 +87,38 @@ def detalle(pid):
 @app.get("/")
 def inicio():
     return app.send_static_file("index.html")
+
+
+@app.post("/api/gemini/interpretar")
+def gemini_interpretar():
+    """Interpreta un archivo puntual; el usuario debe consentir el envío a Google."""
+    f = cuerpo()
+    if f.get("consentimiento") is not True:
+        raise Error("Confirmá que aceptás enviar este plano a Google Gemini.")
+    nombre = os.path.basename(str(f.get("nombre") or "plano.pdf"))
+    extension = os.path.splitext(nombre)[1].lower()
+    if extension not in (".pdf", ".png", ".jpg", ".jpeg", ".webp"):
+        raise Error("Formato no admitido. Usá PDF, PNG, JPG o WEBP.")
+    contenido = f.get("contenido")
+    if not isinstance(contenido, str) or len(contenido) > 21 * 1024 * 1024:
+        raise Error("El archivo está vacío o supera el límite permitido.")
+    try:
+        datos_archivo = base64.b64decode(contenido, validate=True)
+    except (binascii.Error, ValueError):
+        raise Error("El archivo recibido no tiene una codificación válida.")
+    if not datos_archivo or len(datos_archivo) > 15 * 1024 * 1024:
+        raise Error("El archivo está vacío o supera el límite de 15 MB.")
+    temporal = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="designcarp-gemini-", suffix=extension, delete=False) as tmp:
+            temporal = tmp.name
+            tmp.write(datos_archivo)
+        from muebleia.ai.gemini_vision import interpretar_plano
+        resultado = interpretar_plano(temporal, consentimiento_explicito=True)
+        return jsonify(resultado)
+    finally:
+        if temporal and os.path.exists(temporal):
+            os.remove(temporal)
 
 
 @app.get("/api/datos")

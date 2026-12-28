@@ -177,3 +177,6 @@ tr.cambiado td { background: #fff6d6; }
 .casilla input { width: 18px; height: 18px; min-height: 0; }
 .config-asistente { margin: 18px 0; }
 .config-asistente pre { max-height: 300px; overflow: auto; background: #f6f8f9; padding: 10px; border-radius: 6px; font-size: .8rem; }
+
+/* Gemini Vision: revisión de interpretación de planos */
+.gemini-panel h2{padding:0 0 10px}.gemini-controles{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px}.gemini-controles label{flex:1 1 220px}.gemini-consentimiento{display:flex;flex-direction:row;align-items:center;gap:8px}.gemini-consentimiento input{width:18px;height:18px;min-height:0}.gemini-resumen{margin-top:18px;display:flex;flex-direction:column;gap:10px}.gemini-resumen h3{margin:12px 0 2px}.gemini-resumen dl{display:grid;grid-template-columns:repeat(3,minmax(100px,1fr));gap:8px}.gemini-resumen dd{margin:0;font-weight:700}.gemini-resumen table{min-width:760px;font-size:.9em}.gemini-resumen th,.gemini-resumen td{padding:8px}

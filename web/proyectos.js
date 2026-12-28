@@ -363,7 +363,7 @@ function vistaProyecto() {
     : `OCR no disponible: ${esc(ocr.motivo)}`;
   return `<p class="linea">${boton("volverproyectos", 1, "Volver a proyectos")}${boton("abrirasistente", proyectoAbierto, "Asistente")}<span>${esc(p ? p.nombre : "")}</span></p>
     <p class="suave">${lineaOcr}</p>
-    ${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaReglas(reglas)}${vistaBandeja(hallazgos)}${vistaArbolProyecto(arbol)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
+    ${typeof vistaGeminiPlanos === "function" ? vistaGeminiPlanos() : ""}${vistaDocumentos(documentos)}${vistaAmbientes(ambientes)}${vistaReglas(reglas)}${vistaBandeja(hallazgos)}${vistaArbolProyecto(arbol)}${vistaInstancias(instancias, ambientes)}${vistaHistorial(eventos)}`;
 }
 
 document.addEventListener("click", async (e) => {
