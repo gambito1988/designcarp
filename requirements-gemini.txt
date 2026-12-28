@@ -1,0 +1,3 @@
+# Complemento opcional: no se instala en el modo local ni se incluye en el instalador base.
+-r requirements.txt
+google-genai>=1.0,<4
