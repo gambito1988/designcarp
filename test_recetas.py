@@ -1,7 +1,6 @@
 """Prueba completa con una base temporal. Ejecutar: python test_recetas.py"""
 import os
 import tempfile
-from pathlib import Path
 
 # base, planos/ y copias/ en una carpeta temporal: nunca se toca la carpeta real del taller
 os.environ["DESIGNCARP_DATOS"] = tempfile.mkdtemp()

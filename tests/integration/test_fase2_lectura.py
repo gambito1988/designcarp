@@ -7,7 +7,6 @@ import sqlite3
 import pytest
 
 import db
-import incremental
 import pdf_sintetico as S
 from pdf_sintetico import caja_fraccion
 

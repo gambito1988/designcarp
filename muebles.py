@@ -6,7 +6,7 @@ from flask import Blueprint, jsonify, request
 import biblioteca
 import cortes
 from db import Error, actualizar, db, fila, filas, insertar, numero, texto
-from recetas import VARIABLES, despiezar, evaluar
+from recetas import despiezar, evaluar
 
 rutas = Blueprint("muebles", __name__, url_prefix="/api")
 

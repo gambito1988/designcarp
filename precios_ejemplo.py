@@ -3,8 +3,6 @@
 No son una cotización: mezclan comercios, algunas publicaciones pueden ser viejas y los marcados
 como 'Estimado' no tienen fuente. Reemplazalos por los de tus proveedores.
 """
-from datetime import date
-
 import biblioteca
 from db import db, filas
 

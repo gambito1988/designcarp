@@ -10,7 +10,6 @@ geometria.leer + desarme.desarmar tal cual existen, sin reescribirlos.
 """
 import hashlib
 import json
-import uuid
 from datetime import date, datetime
 
 from flask import Blueprint, Response, jsonify, request, send_file

@@ -73,7 +73,9 @@ async function presupuestarDesarme() {
   Object.keys(d.roles).forEach((r) => { materiales[r] = d.elegidos[r] || d.materiales[r]; });
   const alto = Math.max(...L.modulos.map((m) => m.alto));
   const apilado = L.marcas.filter((m) => m.tipo === "cuerpo");
-  const altoTotal = L.modulos.filter((m, i) => Math.abs(apilado[i].x - apilado[0].x) < 1).reduce((s, m) => s + m.alto, 0) + L.zocalo;
+  const altoTotal = apilado.length === L.modulos.length && apilado.length
+    ? L.modulos.filter((m, i) => Math.abs(apilado[i].x - apilado[0].x) < 1).reduce((s, m) => s + m.alto, 0) + L.zocalo
+    : 0;
   try {
     await api(`presupuestos/${d.presupuesto}/desde-plano`, { nombre: d.nombre, horas: d.horas || "0", materiales,
       piezas: d.piezas, herrajes: d.herrajes, medidas: { ancho: L.ancho_total, alto: Math.max(alto, altoTotal), prof: d.profundidad } });

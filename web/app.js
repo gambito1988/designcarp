@@ -274,7 +274,7 @@ const VISTAS = {
       <p class="suave">Completa solo los materiales sin precio. Son de internet (04/12/2026) o estimados: reemplazalos por los de tu proveedor antes de presupuestar.</p>` +
       formMaterial(datos.materiales.find((m) => m.id === material)) +
       tabla(["Material", "Unidad", "Espesor", "Placa", "Precio", "Actualizado", ""], datos.materiales.map((m) =>
-        `<tr><td>${esc(m.nombre)}${m.categoria ? ` <span class="etiqueta leido">${esc(m.categoria)}</span>` : ""}${m.codigo ? `<br><span class="suave">${esc(m.codigo)}${m.fabricante ? " · " + esc(m.fabricante) : ""}</span>` : ""}${m.disponible === 0 ? '<br><span class="rojo">No disponible</span>' : ""}</td><td>${m.unidad}</td><td>${m.espesor ? dec(m.espesor, 1) + " mm" : ""}</td>
+        `<tr><td>${esc(m.nombre)}${m.categoria ? ` <span class="etiqueta leido">${esc(m.categoria)}</span>` : ""}${m.codigo ? `<br><span class="suave">${esc(m.codigo)}${m.fabricante ? " · " + esc(m.fabricante) : ""}</span>` : ""}${m.disponible === 0 ? '<br><span class="rojo">No disponible</span>' : ""}</td><td>${esc(m.unidad)}</td><td>${m.espesor ? dec(m.espesor, 1) + " mm" : ""}</td>
          <td>${m.largo ? `${m.largo} × ${m.ancho}` : ""}</td><td>${entradaPrecio("materiales", m.id, m.precio, m.nombre)}${m.precio ? "" : `<br><span class="rojo">Falta precio</span>`}${m.origen ? `<br><span class="etiqueta supuesto">Ejemplo · ${esc(m.origen)}</span>` : ""}</td>
          <td>${m.precio ? dia(m.actualizado) : ""}</td><td>${boton("material", m.id, "Editar")} ${boton("borrar", "materiales/" + m.id, "Borrar")}</td></tr>`), "Sin materiales.") +
       vistaCatalogo();
@@ -331,7 +331,7 @@ function renglones(p) {
   const traer = borrador && p.items.length ? `<p class="linea">${boton("traer", p.id, "Traer precios actuales de Materiales")}</p>
     <p class="suave">Podés cambiar un precio acá solo para este presupuesto: escribilo y apretá Enter.</p>` : "";
   return traer + tabla(["Detalle", "Cantidad", "Precio ($)", "Subtotal", ""], p.items.map((i) =>
-    `<tr><td>${esc(i.detalle)}</td><td>${dec(i.cantidad, 3)} ${i.unidad}</td><td>${borrador ? entradaPrecio("items", i.id, i.precio, i.detalle) : pesos(i.precio)}</td><td>${pesos(i.subtotal)}</td>
+    `<tr><td>${esc(i.detalle)}</td><td>${dec(i.cantidad, 3)} ${esc(i.unidad)}</td><td>${borrador ? entradaPrecio("items", i.id, i.precio, i.detalle) : pesos(i.precio)}</td><td>${pesos(i.subtotal)}</td>
      <td>${borrador && !i.mueble_id ? boton("borrar", "items/" + i.id, "Quitar") : ""}</td></tr>`), "Sin renglones.");
 }
 
@@ -429,7 +429,7 @@ async function bajarBackup() {
   avisar("Generando copia de seguridad…", "ok");
   try {
     const r = await fetch("/api/config/backup");
-    if (!r.ok) throw new Error((await r.json()).error || "No se pudo generar la copia.");
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "No se pudo generar la copia.");
     const disp = r.headers.get("Content-Disposition") || "";
     const match = /filename="?([^";]+)"?/i.exec(disp);
     const a = document.createElement("a");
@@ -568,7 +568,7 @@ const leerArchivo = (archivo) => new Promise((ok, mal) => {
 async function subirPlanos(archivos) {
   const nuevos = [], fallos = [];
   for (const [i, archivo] of archivos.entries()) {
-    avisar(`Subiendo ${i + 1} de ${archivos.length}: ${esc(archivo.name)}`, "ok");
+    avisar(`Subiendo ${i + 1} de ${archivos.length}: ${archivo.name}`, "ok");
     try {
       if (archivo.size > 20 * 1024 * 1024) throw new Error("supera los 20 MB");
       nuevos.push((await api("planos", { nombre: archivo.name, contenido: await leerArchivo(archivo) })).id);
@@ -578,7 +578,7 @@ async function subirPlanos(archivos) {
     await recargar();
     if (nuevos.length) await analizarPlanos(nuevos);
   } catch (x) { fallos.push(x.message); }
-  if (fallos.length) avisar(esc(fallos.join(" · ")));
+  if (fallos.length) avisar(fallos.join(" · "));
 }
 
 document.addEventListener("change", (e) => {

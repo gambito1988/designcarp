@@ -156,12 +156,14 @@ def _serializar(interp_row):
 def _resolver_documento(documento_id, proyecto_id):
     doc = fila(
         """SELECT d.*, p.archivo FROM documentos d
-           JOIN planos p ON p.id=d.plano_id_legacy
+           LEFT JOIN planos p ON p.id=d.plano_id_legacy
            WHERE d.id=?""",
         documento_id,
     )
     if proyecto_id is not None and int(proyecto_id) != doc["proyecto_id"]:
         raise Error("Ese documento no pertenece al proyecto seleccionado.")
+    if not doc["archivo"]:
+        raise Error("Ese documento no tiene un archivo local asociado.")
     ruta_pdf = planos.CARPETA / doc["archivo"]
     formato = (doc.get("formato_original") or "pdf").lower()
     ruta_elegida = ruta_pdf

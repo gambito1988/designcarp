@@ -77,7 +77,7 @@ function vistaGeminiPlanos() {
   const tieneFuente = Boolean(s.documentoId || s.archivo);
   const disabled = s.procesando || !listo || !tieneFuente || !s.consentimiento ? "disabled" : "";
 
-  const historialHtml = renderHistorialGemini(s.historial || []);
+  const historialHtml = renderHistorialGemini(s.historial || [], s.resultado?.id);
   const resultadoActual = s.resultado ? renderResultadoGemini(s.resultado) : "";
 
   return `<section id="gemini-panel-raiz" class="panel relleno gemini-panel">
@@ -104,9 +104,10 @@ function vistaGeminiPlanos() {
   </section>`;
 }
 
-function renderHistorialGemini(lista) {
-  if (!lista.length) return "";
-  const items = lista.map((r) => {
+function renderHistorialGemini(lista, excluirId = null) {
+  const filtrada = excluirId ? lista.filter((r) => r.id !== excluirId) : lista;
+  if (!filtrada.length) return "";
+  const items = filtrada.map((r) => {
     const res = r.resumen_revision || {};
     const titulo = `${esc(r.nombre_archivo)} · ${esc(r.modelo)} · ${esc(r.creado.replace("T", " "))}`;
     const meta = r.documento_id ? `Vinculado a doc #${esc(r.documento_id)}` : "Archivo puntual";

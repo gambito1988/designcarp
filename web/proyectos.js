@@ -369,8 +369,14 @@ function vistaProyecto() {
 document.addEventListener("click", async (e) => {
   const d = e.target.closest("button")?.dataset;
   if (!d) return;
-  if (d.abrirproyecto) { proyectoAbierto = Number(d.abrirproyecto); proyectoDatos = null; avisar(""); dibujar(); return cargarProyectoDatos(); }
-  if (d.volverproyectos) { proyectoAbierto = proyectoDatos = editorAbierto = editorDatos = ordenAbierta = asistenteAbierto = null; avisar(""); return dibujar(); }
+  if (d.abrirproyecto) {
+    for (const id of Object.keys(recetasAbiertas)) delete recetasAbiertas[id];
+    proyectoAbierto = Number(d.abrirproyecto); proyectoDatos = null; avisar(""); dibujar(); return cargarProyectoDatos();
+  }
+  if (d.volverproyectos) {
+    for (const id of Object.keys(recetasAbiertas)) delete recetasAbiertas[id];
+    proyectoAbierto = proyectoDatos = editorAbierto = editorDatos = ordenAbierta = asistenteAbierto = null; avisar(""); return dibujar();
+  }
   if (d.procesardoc) {
     avisar("Leyendo el plano…", "ok");
     try {
